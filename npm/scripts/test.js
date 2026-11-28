@@ -48,6 +48,30 @@ function check(name, ok, detail) {
   }
 }
 
+// 0. The MCP registry listing agrees with the package it lists. The registry
+//    proves ownership by reading mcpName out of the published package.json, and
+//    the release publishes the registry entry right after npm. A mismatch caught
+//    there arrives after npm already holds the version, which can never be
+//    published again; caught here, nothing has been published yet.
+const wrapper = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const server = JSON.parse(fs.readFileSync(path.join(root, "..", "server.json"), "utf8"));
+const listed = (server.packages || []).find((p) => p.registryType === "npm") || {};
+check("the registry entry lists the npm package", listed.identifier === wrapper.name, `server.json lists ${listed.identifier}`);
+check("the registry name is the package's mcpName", server.name === wrapper.mcpName, `${server.name} vs ${wrapper.mcpName}`);
+check(
+  "the registry entry carries the package's version",
+  server.version === wrapper.version && listed.version === wrapper.version,
+  `server.json ${server.version}, its package ${listed.version}, package.json ${wrapper.version}`
+);
+check(
+  "the registry entry starts the server over stdio",
+  (listed.transport || {}).type === "stdio" &&
+    JSON.stringify((listed.packageArguments || []).map((a) => a.value)) === '["mcp","serve"]',
+  JSON.stringify(listed)
+);
+// The registry rejects a longer description outright.
+check("the registry description fits in 100 characters", (server.description || "").length <= 100, `${(server.description || "").length} characters`);
+
 // 1. The launcher resolves and runs the binary, and the exit code survives.
 //    The binary answers with its own name, `logos`, not the package's — that is
 //    the seam this wrapper exists to bridge, so asserting on it is deliberate.

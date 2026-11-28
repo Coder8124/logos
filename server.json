@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Coder8124/logos",
+  "title": "Logos",
+  "description": "Local-first continuity for coding agents: what was verified, ruled out, and what comes next.",
+  "repository": {
+    "url": "https://github.com/Coder8124/logos",
+    "source": "github"
+  },
+  "version": "0.5.11",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@noeton/logos",
+      "version": "0.5.11",
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" },
+        { "type": "positional", "value": "serve" }
+      ],
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

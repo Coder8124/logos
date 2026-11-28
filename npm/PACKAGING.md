@@ -90,7 +90,18 @@ by the same `SHA256SUMS`.
 Bump the version in `package.json` — `build.js` reads it, stamps every platform
 package with it, and looks for `dist/logos_v<version>_*` archives, so a mismatch
 between the tag and the package version is caught as a missing archive rather
-than shipping quietly.
+than shipping quietly. Bump both versions in the repository's `server.json` with
+it: that file is the official MCP registry entry, which the release publishes
+right after npm, and `test.js` refuses to pass while the two disagree.
+
+The registry entry is `io.github.Coder8124/logos`, and `mcpName` in
+`package.json` must stay equal to it: the registry proves ownership by reading
+that field out of the package npm serves. The release logs in to the registry
+with the same OIDC token npm uses, so there is no registry secret either.
+
+The first version the registry can list is the first one published after
+`mcpName` was added: 0.5.11 and earlier are on npm without it, and a version on
+npm can never be republished.
 
 ### What `test.js` checks
 
