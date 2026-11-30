@@ -2,8 +2,9 @@
 #
 #   git tag v0.1.0 && git push origin v0.1.0
 #
-# That builds the five platform binaries, publishes all six npm packages, and
-# attaches the archives to a GitHub release.
+# That builds the five platform binaries, publishes all six npm packages,
+# attaches the archives to a GitHub release, and lists that version on the
+# official MCP registry.
 #
 # Publishing uses npm's trusted publishing: GitHub hands npm a short-lived OIDC
 # token proving which repository and which workflow is asking, and npm checks
@@ -113,3 +114,55 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: npm
         run: node scripts/publish.js --ci
+
+      # The official MCP registry, which PulseMCP and the other directories read
+      # from. It holds metadata only and checks ownership by reading mcpName out
+      # of the package npm now serves, so it has to come after npm. The login is
+      # the same OIDC token npm took: the registry grants io.github.Coder8124/*
+      # to a workflow in a Coder8124 repository, and there is no secret to keep.
+      # The publisher is pinned and its signature checked, as the registry's own
+      # instructions ask, rather than taken from a mutable "latest" URL.
+      - name: Install cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Publish to the MCP registry
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          MCP_PUBLISHER_VERSION: v1.8.1
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob "$archive" \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+          ./mcp-publisher login github-oidc
+          # npm can take a moment to serve a version it just accepted, and the
+          # registry reads the package from it, hence the retries. A publish
+          # whose answer was lost still landed, and a retry of it is refused as
+          # a duplicate: asking the registry whether it now holds this version
+          # tells that apart from a real failure.
+          name="$(jq -r .name server.json)"
+          version="$(jq -r .version server.json)"
+          listed() {
+            curl -fsSL "https://registry.modelcontextprotocol.io/v0.1/servers?search=${name}&version=${version}" |
+              jq -e --arg n "$name" --arg v "$version" '[.servers[]?.server | select(.name == $n and .version == $v)] | length > 0' >/dev/null
+          }
+          for attempt in 1 2 3 4 5; do
+            if ./mcp-publisher publish || listed; then
+              echo "published $name $version to the MCP registry"
+              exit 0
+            fi
+            echo "MCP registry publish attempt $attempt failed; retrying in 30s"
+            sleep 30
+          done
+          echo "MCP registry publish failed after 5 attempts; npm and the GitHub release are already out" >&2
+          exit 1
