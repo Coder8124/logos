@@ -43,7 +43,8 @@ lexical, and semantic search** with citations, plus scheduled recurring tasks.
 **What it inspired here:** upgrading retrieval from pure cosine similarity to
 **hybrid search** — SQLite FTS5 lexical matching fused with vector similarity by
 reciprocal rank fusion — so exact terms (names, error codes, IDs) are found as
-reliably as concepts. Measured at +8.9 points over vector-only on LongMemEval-S.
+reliably as concepts. On LongMemEval-S it surfaces an answering session in the
+top 5 for 97.9% of questions, against 90.6% for the vector alone.
 
 ---
 

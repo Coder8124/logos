@@ -23,9 +23,20 @@ type Candidate struct {
 	Vec  []float32
 }
 
+// rrfK is how slowly a rank's reward falls off. The usual 60 is meant for lists
+// thousands long; over the few dozen candidates ranked here it scores first and
+// tenth place within 15% of each other, so a candidate middling in both arms
+// beat one that was first in either.
+const rrfK = 5.0
+
 // Fuse returns a reciprocal-rank-fusion score per candidate (aligned to cands),
 // combining vector similarity and BM25 lexical rankings, normalised to 0..1 by
 // the top score so callers can blend it with other signals like salience.
+//
+// The words are ranked twice, each at half weight: over the whole text, and by
+// the best single passage in it. A long text about many things buries the one
+// passage that answers the query under the length of the rest. For a text of
+// one passage the two agree, and the words weigh the same as the vector.
 func Fuse(query string, qVec []float32, cands []Candidate) []float64 {
 	if len(cands) == 0 {
 		return nil
@@ -49,30 +60,36 @@ func Fuse(query string, qVec []float32, cands []Candidate) []float64 {
 			}
 		}
 	}
-	sort.Slice(vec, func(a, b int) bool { return vec[a].val > vec[b].val })
-
 	docs := make([]string, len(cands))
 	for i, c := range cands {
 		docs[i] = c.Text
 	}
-	bm := bm25(query, docs)
-	lex := make([]sc, len(cands))
-	for i := range cands {
-		lex[i] = sc{i, bm[i]}
-	}
-	sort.Slice(lex, func(a, b int) bool { return lex[a].val > lex[b].val })
 
-	const rrfK = 60.0
 	fused := make([]float64, len(cands))
-	for rank, s := range vec {
-		fused[s.i] += 1.0 / (rrfK + float64(rank))
-	}
-	for rank, s := range lex {
-		// Only reward lexical rank when the doc actually matched a query term,
-		// so a zero-overlap document does not ride its arbitrary bm25 ordering.
-		if s.val > 0 {
-			fused[s.i] += 1.0 / (rrfK + float64(rank))
+	// Candidates that score the same share a rank. Ranked by position instead,
+	// two memories that answer equally well were a whole place apart for being
+	// stored in that order, and at this rrfK a place outweighs salience.
+	reward := func(arm []sc, weight float64) {
+		sort.Slice(arm, func(a, b int) bool { return arm[a].val > arm[b].val })
+		rank := 0
+		for i, s := range arm {
+			if s.val != arm[rank].val {
+				rank = i
+			}
+			fused[s.i] += weight / (rrfK + float64(rank))
 		}
+	}
+	reward(vec, 1)
+	for _, scores := range [][]float64{bm25(query, docs), bestPassage(query, docs)} {
+		var lex []sc
+		for i, v := range scores {
+			// Only reward lexical rank when the doc actually matched a query term,
+			// so a zero-overlap document does not ride its arbitrary bm25 ordering.
+			if v > 0 {
+				lex = append(lex, sc{i, v})
+			}
+		}
+		reward(lex, 0.5)
 	}
 
 	var mx float64
@@ -211,7 +228,8 @@ func sharedWeight(query string, cands []Candidate) []float64 {
 // sharesATerm is looser than bm25's exact match on purpose. With no embedding
 // model the lexical arm is the only evidence there is, and "how should I
 // reply" must still find "the user prefers short replies". It is a gate, not a
-// ranker, so the stemming stays out of bm25, where it would move LongMemEval.
+// ranker: bm25 folds plain inflections only (stem), because a loose match
+// there would outrank an exact one.
 func sharesATerm(q, doc []string) bool {
 	for _, a := range q {
 		if gateStop[a] {
@@ -229,7 +247,7 @@ func sharesATerm(q, doc []string) bool {
 // gateStop are words a question and a memory share without being about the
 // same thing: "what database do we use" and "we ship releases with argo cd"
 // (#224). Kept out of the gate only, not out of stop, because stop feeds bm25
-// and moving bm25 moves LongMemEval.
+// and the LongMemEval numbers were measured with these words in.
 var gateStop = map[string]bool{
 	"we": true, "our": true, "us": true, "should": true, "can": true, "could": true,
 	"would": true, "will": true, "where": true, "why": true, "which": true, "who": true,
@@ -317,20 +335,25 @@ func HybridRank(query string, qVec []float32, cands []Candidate, k int) []string
 }
 
 // bm25 scores each document against the query using Okapi BM25 with the
-// candidate set as the corpus (idf derived from it). Standard k1/b.
+// candidate set as the corpus (idf derived from it). Standard k1/b. Words are
+// compared by stem, so "which hotels did I book" reaches "booked a hotel".
 func bm25(query string, docs []string) []float64 {
+	tokenized := make([][]string, len(docs))
+	for i, d := range docs {
+		tokenized[i] = stems(d)
+	}
+	return bm25Stems(stems(query), tokenized)
+}
+
+func bm25Stems(qterms []string, docs [][]string) []float64 {
 	const k1, b = 1.5, 0.75
-	qterms := tokenize(query)
 	if len(qterms) == 0 {
 		return make([]float64, len(docs))
 	}
 
-	tokenized := make([][]string, len(docs))
 	var totalLen int
 	df := map[string]int{}
-	for i, d := range docs {
-		toks := tokenize(d)
-		tokenized[i] = toks
+	for _, toks := range docs {
 		totalLen += len(toks)
 		seen := map[string]bool{}
 		for _, t := range toks {
@@ -344,7 +367,7 @@ func bm25(query string, docs []string) []float64 {
 	avgdl := float64(totalLen) / math.Max(1, n)
 
 	scores := make([]float64, len(docs))
-	for i, toks := range tokenized {
+	for i, toks := range docs {
 		tf := map[string]int{}
 		for _, t := range toks {
 			tf[t]++
@@ -362,6 +385,165 @@ func bm25(query string, docs []string) []float64 {
 		scores[i] = score
 	}
 	return scores
+}
+
+// passageWords is the length of one passage, in the words bm25 counts. Chosen
+// on half of LongMemEval-S; the other half was only scored with the choice.
+const passageWords = 80
+
+// bestPassage scores each document by its best single passage, with every
+// passage of every document as the corpus. A passage is a window of words, each
+// overlapping half of the one before so that an answer is never cut in two. Not
+// a paragraph: the vault stores a memory on one line, so a memory's paragraphs
+// are gone once the index is rebuilt, and its rank would have changed with them.
+func bestPassage(query string, docs []string) []float64 {
+	var passages [][]string
+	var owner []int
+	for i, d := range docs {
+		toks := stems(d)
+		for from := 0; ; from += passageWords / 2 {
+			to := min(from+passageWords, len(toks))
+			passages = append(passages, toks[from:to])
+			owner = append(owner, i)
+			if to == len(toks) {
+				break
+			}
+		}
+	}
+	best := make([]float64, len(docs))
+	for i, v := range bm25Stems(stems(query), passages) {
+		best[owner[i]] = math.Max(best[owner[i]], v)
+	}
+	return best
+}
+
+// stems is tokenize with each word reduced to its stem.
+func stems(s string) []string {
+	toks := tokenize(s)
+	for i, t := range toks {
+		toks[i] = stem(t)
+	}
+	return toks
+}
+
+// stemOf holds the words the rules below get wrong: news, evening and embed only
+// look inflected, and paste would be taken for past.
+var stemOf = map[string]string{
+	"news": "news", "evening": "evening", "embed": "embed",
+	"paste": "paste", "pasted": "paste", "pasting": "paste",
+}
+
+// stem removes inflections, so book, books, booked and booking count as one
+// word. It is the inflectional half of Porter's algorithm (steps 1 and 5, with
+// Porter2's rules for -y and -ies): the derivational half would make one word
+// of general and generate. The result only has to be the same string for every
+// form, not a real word: release and releasing are both "releas". What decides
+// whether an e belongs to the word is the shape of what precedes it, which is
+// how note stays apart from not while noted joins note.
+func stem(w string) string {
+	if len(w) < 3 || strings.ContainsAny(w, "0123456789") {
+		return w
+	}
+	if s, ok := stemOf[w]; ok {
+		return s
+	}
+	if len(w) > 3 {
+		switch {
+		case strings.HasSuffix(w, "sses"):
+			w = w[:len(w)-2]
+		case strings.HasSuffix(w, "ies"), strings.HasSuffix(w, "ied"):
+			if len(w) > 4 {
+				w = w[:len(w)-2] // retries, retried -> retri
+			} else {
+				w = w[:len(w)-1] // ties -> tie
+			}
+		case strings.HasSuffix(w, "ss"), strings.HasSuffix(w, "us"):
+		case strings.HasSuffix(w, "s"):
+			w = w[:len(w)-1]
+		}
+	}
+	if s, ok := stemOf[w]; ok {
+		return s // evenings, pastes
+	}
+	if strings.HasSuffix(w, "eed") {
+		if measure(w[:len(w)-3]) > 0 && !strings.HasSuffix(w, "ceed") {
+			w = w[:len(w)-1] // agreed, but not speed or exceed
+		}
+	} else {
+		for _, e := range [...]string{"ed", "ing"} {
+			base, ok := strings.CutSuffix(w, e)
+			if !ok || !hasVowel(base) {
+				continue
+			}
+			w = base
+			n := len(w)
+			switch {
+			case strings.HasSuffix(w, "at"), strings.HasSuffix(w, "bl"), strings.HasSuffix(w, "iz"):
+				w += "e"
+			case n > 3 && w[n-1] == w[n-2] && consonant(w, n-1):
+				if !strings.ContainsRune("lsz", rune(w[n-1])) {
+					w = w[:n-1] // stopp -> stop, but call and pass stay
+				}
+			case measure(w) == 1 && shortEnd(w):
+				w += "e" // not(ed) -> note
+			}
+			break
+		}
+	}
+	if n := len(w); n > 2 && w[n-1] == 'y' && consonant(w, n-2) {
+		w = w[:n-1] + "i"
+	}
+	if base, ok := strings.CutSuffix(w, "e"); ok {
+		if m := measure(base); m > 1 || m == 1 && !shortEnd(base) {
+			w = base
+		}
+	}
+	if strings.HasSuffix(w, "ll") && measure(w) > 1 {
+		w = w[:len(w)-1] // controlled -> control
+	}
+	if len(w) < 3 {
+		w += "e" // use, used and using, which would otherwise become "us"
+	}
+	return w
+}
+
+// consonant: y counts as one at the start of a word and after a vowel.
+func consonant(w string, i int) bool {
+	switch w[i] {
+	case 'a', 'e', 'i', 'o', 'u':
+		return false
+	case 'y':
+		return i == 0 || !consonant(w, i-1)
+	}
+	return true
+}
+
+func hasVowel(w string) bool {
+	for i := range w {
+		if !consonant(w, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// measure is Porter's m: how many times a vowel is followed by a consonant,
+// roughly the number of syllables that end in one.
+func measure(w string) int {
+	m := 0
+	for i := 1; i < len(w); i++ {
+		if consonant(w, i) && !consonant(w, i-1) {
+			m++
+		}
+	}
+	return m
+}
+
+// shortEnd: the word ends consonant, vowel, consonant, as not(e) and sit(e) do.
+func shortEnd(w string) bool {
+	n := len(w)
+	return n >= 3 && consonant(w, n-1) && !consonant(w, n-2) && consonant(w, n-3) &&
+		!strings.ContainsRune("wxy", rune(w[n-1]))
 }
 
 var stop = map[string]bool{

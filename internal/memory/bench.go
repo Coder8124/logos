@@ -32,6 +32,15 @@ type lmeInstance struct {
 	AnswerSessionIDs []string    `json:"answer_session_ids"`
 }
 
+// abstention reports whether the question asks about something that never
+// happened. LongMemEval marks these on the question id; the type stays an
+// ordinary one, and they do list answer sessions, so looking for the mark on
+// the type scored all 30 as retrieval questions and graded a correct refusal
+// against a gold answer.
+func (in lmeInstance) abstention() bool {
+	return strings.HasSuffix(in.QuestionID, "_abs")
+}
+
 type lmeTurn struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -75,7 +84,7 @@ func RunLongMemEval(p *provider.Provider, embedModel, path string, limit int, hy
 	// excludes them from retrieval scoring, and so do we.
 	filtered := instances[:0]
 	for _, in := range instances {
-		if !strings.HasSuffix(in.QuestionType, "_abs") && len(in.AnswerSessionIDs) > 0 {
+		if !in.abstention() && len(in.AnswerSessionIDs) > 0 {
 			filtered = append(filtered, in)
 		}
 	}
@@ -83,17 +92,7 @@ func RunLongMemEval(p *provider.Provider, embedModel, path string, limit int, hy
 	// Stride-sample across the whole file rather than taking a prefix — the
 	// instances are grouped by category, so a prefix would test only one type.
 	// Striding gives every category proportional representation.
-	if limit > 0 && limit < len(instances) {
-		step := len(instances) / limit
-		if step < 1 {
-			step = 1
-		}
-		sampled := make([]lmeInstance, 0, limit)
-		for i := 0; i < len(instances) && len(sampled) < limit; i += step {
-			sampled = append(sampled, instances[i])
-		}
-		instances = sampled
-	}
+	instances = sampleInstances(instances, limit)
 
 	byCat := map[string]*BenchResult{}
 	overall := newResult("OVERALL")
@@ -347,7 +346,7 @@ var judgeSchema = map[string]any{
 // is different for that case.
 func judgeAnswer(p *provider.Provider, judgeModel string, in lmeInstance, generated string) (bool, error) {
 	gold := goldAnswerText(in.Answer)
-	abstention := strings.HasSuffix(in.QuestionType, "_abs") || len(in.AnswerSessionIDs) == 0
+	abstention := in.abstention() || len(in.AnswerSessionIDs) == 0
 
 	var user string
 	if abstention {
@@ -390,20 +389,17 @@ func goldAnswerText(a any) string {
 	}
 }
 
-// sampleInstances applies RunLongMemEval's stride-sampling (proportional
-// category coverage instead of a prefix) without excluding abstention
-// questions, since RunLongMemEvalQA — unlike recall scoring — grades them too.
+// sampleInstances takes limit instances spread evenly over all of them: the file
+// is grouped by category, so a prefix would test one kind of question. The
+// spacing is not rounded to a whole step, which for 100 of 470 would be 4 and
+// would never reach the last 70.
 func sampleInstances(instances []lmeInstance, limit int) []lmeInstance {
 	if limit <= 0 || limit >= len(instances) {
 		return instances
 	}
-	step := len(instances) / limit
-	if step < 1 {
-		step = 1
-	}
-	sampled := make([]lmeInstance, 0, limit)
-	for i := 0; i < len(instances) && len(sampled) < limit; i += step {
-		sampled = append(sampled, instances[i])
+	sampled := make([]lmeInstance, limit)
+	for i := range sampled {
+		sampled[i] = instances[i*len(instances)/limit]
 	}
 	return sampled
 }
