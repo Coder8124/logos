@@ -2,6 +2,7 @@ package memory
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -88,5 +89,19 @@ func TestAnAbstentionQuestionIsGradedOnDeclining(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "correctly decline") {
 		t.Errorf("the judge was not asked whether the model declined: %s", prompt)
+	}
+}
+
+func TestASampleOfQuestionsReachesTheEndOfTheFile(t *testing.T) {
+	all := make([]lmeInstance, 470)
+	for i := range all {
+		all[i].QuestionID = fmt.Sprint(i)
+	}
+	got := sampleInstances(all, 100)
+	if len(got) != 100 {
+		t.Fatalf("sampled %d, want 100", len(got))
+	}
+	if last := got[99].QuestionID; last != "465" {
+		t.Errorf("the last question sampled is number %s of 470, want 465", last)
 	}
 }
