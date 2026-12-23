@@ -1062,8 +1062,8 @@ func patchUsage(raw string, uses int, now int64) (string, bool) {
 
 // recallByVec ranks stored memories using hybrid retrieval (vector + BM25 fused)
 // blended with effective salience. queryText drives the lexical arm; pass "" to
-// fall back to pure vector. The +8.9-point lift this gave on LongMemEval is why
-// live recall runs it too, not just the benchmark.
+// fall back to pure vector. On LongMemEval-S the words lift recall@5 from 90.6%
+// to 97.9% over the vector alone, which is why live recall runs both.
 func recallByVec(db *sql.DB, query []float32, k int, queryText string) ([]Memory, error) {
 	return recallScoped(db, query, k, queryText, "", Procedure, false)
 }
@@ -1178,6 +1178,11 @@ func recallScoped(db *sql.DB, query []float32, k int, queryText, project string,
 		// gave no evidence to move it — re-running this sweep expecting a
 		// different verdict needs scenarios where distractors are close in
 		// relevance to the target, not just numerous.
+		//
+		// The sweep predates the current rrfK, where one place near the top of
+		// an arm is worth about as much as this whole share. So salience decides
+		// between memories that match equally well, which Fuse scores level, and
+		// seldom overturns a better match.
 		mems[i].Score = rel*0.85 + EffectiveSalience(mems[i], now)*mems[i].Confidence*0.15
 	}
 	sortByScore(mems)

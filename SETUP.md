@@ -271,8 +271,12 @@ rm ~/.local/bin/logos               # a release or source build — wherever you
 
 Two benchmarks, both reproducible from this repo, both run entirely locally.
 
-**Retrieval.** 96.0% recall@5 / 99.2% recall@10 on the full 500-question
-LongMemEval-S. Hybrid beats vector-only by 8.9 points.
+**Retrieval.** On LongMemEval-S, Logos 0.5.12 puts a session that holds the
+answer in the top 5 for 97.9% of questions and in the top 10 for 99.1%; every
+session needed for the answer is in the top 5 for 88.7%. The vector alone finds
+one in the top 5 for 90.6%. That is the 470 questions that have an answer; the
+other 30 ask about something that never happened. The ranking was tuned on 231
+of them, and the 239 it was not tuned on score 97.5% at 5 too.
 
 **Question answering.** Logos 0.5.8 retrieving, and a local model (flint,
 through Ollama) reading and judging, scored 81.8% (95% CI 78–85) on the 367
