@@ -44,9 +44,11 @@ func runIngest(args []string) error {
 	explicit := flagStr(args, "--path", "")
 
 	rest := positionals(args, "--dry-run", "--all-projects", "--yes", "--keep-transcripts", "--no-keep-transcripts")
-	rest = dropFlag(dropFlag(rest, "--harness"), "--path")
-	wantProject := ""
-	if len(rest) > 0 {
+	rest = dropFlag(dropFlag(dropFlag(rest, "--harness"), "--path"), "--project")
+	// --project too, as every other import source spells it: left in the
+	// words, the flag itself was taken for the project and matched nothing.
+	wantProject := strings.TrimSpace(flagStr(args, "--project", ""))
+	if wantProject == "" && len(rest) > 0 {
 		wantProject = rest[0]
 	}
 
@@ -502,11 +504,18 @@ func positionals(args []string, boolFlags ...string) []string {
 	return out
 }
 
+// sameProject compares two spellings as the vault files them, so a project
+// named from its checkpoints (my-app) finds the work another tool recorded
+// under its folder's name (My App).
+func sameProject(a, b string) bool {
+	return strings.EqualFold(a, b) || (session.SafeScope(a) != "" && session.SafeScope(a) == session.SafeScope(b))
+}
+
 func projectMatches(candidate, want string) bool {
 	if candidate == "" {
 		return false
 	}
-	return strings.EqualFold(candidate, want) || strings.EqualFold(filepath.Base(candidate), want)
+	return sameProject(candidate, want) || sameProject(filepath.Base(candidate), want)
 }
 
 func orUnattributed(p string) string {

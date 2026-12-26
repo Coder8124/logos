@@ -136,10 +136,28 @@ func runImportPicked(args []string) error {
 		fmt.Println("Nothing imported — the menu was cancelled.")
 		return nil
 	}
+	// A project or folder typed with the command already answers this.
+	var target importTarget
+	if !hasFlag(args, "--project") && !hasFlag(args, "--dir") {
+		target, ok, err = chooseImportProject(chosen)
+		if err != nil {
+			return fmt.Errorf("could not show the project menu (%v); name one with --project", err)
+		}
+		if !ok {
+			fmt.Println("Nothing imported — the menu was cancelled.")
+			return nil
+		}
+		if target.project != "" {
+			fmt.Printf("Importing for %s.\n\n", target.project)
+		}
+	}
 	var failed []string
 	for i, s := range chosen {
 		run, name := args, s.from
-		if s.dir != "" {
+		var skip error
+		if s.dir == "" {
+			run, skip = target.args(s, args)
+		} else {
 			// The menu's folder replaces a --dir typed with the command:
 			// it was chosen later, and for this source.
 			run = append(dropFlag(args, "--dir"), "--dir", s.dir)
@@ -153,7 +171,11 @@ func runImportPicked(args []string) error {
 			}
 			fmt.Printf("── %d of %d: logos import --from %s\n\n", i+1, len(chosen), name)
 		}
-		if err := s.run(run); err != nil {
+		err := skip
+		if err == nil {
+			err = s.run(run)
+		}
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "logos: import --from %s: %v\n", name, err)
 			failed = append(failed, name)
 		}

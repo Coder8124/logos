@@ -355,7 +355,7 @@ func readClaudeMem(path, only string, after int) ([]*memory.Memory, int, error) 
 		if merged != "" {
 			project = merged
 		}
-		if only != "" && project != only {
+		if only != "" && !sameProject(project, only) {
 			continue
 		}
 		body := observationText(title, subtitle, text, narrative)

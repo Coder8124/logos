@@ -82,7 +82,8 @@ THE HANDOFF
                                       --ran, --question and --file to add more than one
     logos resume [project]            pick up where the last agent left off
                                       the project defaults to the directory you are in;
-                                      at a terminal, asks which conversation first
+                                      at a terminal, asks which conversation first, and
+                                      which project if this folder has no checkpoint
     logos resume <project> <id|name>  just one conversation: its folder id, a checkpoint,
                                       or part of its intent (several matches are listed)
     logos context <task> [--project <p>] [--budget <n>]
@@ -163,7 +164,8 @@ KEEPING SESSIONS OUT
     logos pause resume                end the pause early
 
 BRINGING IT IN
-    logos import                      at a terminal, a menu: tick any of the sources below
+    logos import                      at a terminal, a menu: tick any of the sources below,
+                                      then choose the project (this folder's by default)
     logos import --from claude-mem [--db PATH] [--project P] [--dry-run] [--yes]
                                       bring claude-mem's observations over as memories
     logos import --from claude-md|cursor-rules|claude-auto-memory [--dir DIR] [--dry-run] [--yes]
