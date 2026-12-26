@@ -16,9 +16,9 @@
 # first one's start time, and the shipped binary reached 14 fixed stdlib
 # vulnerabilities.
 #
-# Branch protection should require exactly one check, `ci ok`, which fails if
-# any job before it failed. Adding or renaming a job then needs no change to
-# the protection rules.
+# Branch protection should require exactly one check, `ci ok`, which fails
+# unless every job before it succeeded. Adding or renaming a job then needs no
+# change to the protection rules.
 #
 # release.yml calls this workflow and publishes only if it passes. Its own gate
 # had been gofmt, vet and go test — weaker than a PR's — and a push straight to
@@ -339,10 +339,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # `commits` is skipped on push and schedule; skipped is not a failure.
+      - uses: actions/checkout@v4
       - name: Every job passed
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: |
-          echo '${{ toJSON(needs) }}'
-          exit 1
-      - run: echo "every job passed"
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        run: scripts/ci-ok.sh
