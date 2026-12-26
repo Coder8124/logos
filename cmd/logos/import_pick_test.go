@@ -73,7 +73,7 @@ func TestSpaceDoesNothingInAMenuThatIsNotAChecklist(t *testing.T) {
 }
 
 func TestTheImportMenuImportsEveryTickedSourceInOrder(t *testing.T) {
-	ticks(t, 0, picked, 4, 1)
+	ticks(t, 0, picked, 5, 1)
 	chosen, ok, err := chooseImportSources()
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
@@ -121,7 +121,7 @@ func TestASourceThatFailsFromTheMenuIsNamedInTheExitError(t *testing.T) {
 	atTerminal(t, true)
 	t.Setenv("LOGOS_HOOK", "")
 	t.Setenv("LOGOS_VAULT", filepath.Join(t.TempDir(), "no-vault-here"))
-	ticks(t, 0, picked, 4)
+	ticks(t, 0, picked, 5)
 	err := runImport(nil)
 	if err == nil || !strings.Contains(err.Error(), "1 of 1 sources failed: transcripts") {
 		t.Fatalf("got %v, want the failed source named", err)

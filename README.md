@@ -67,7 +67,8 @@ in **[Installation](https://github.com/Coder8124/logos/wiki/Installation)**.
 - **Remember what lasts.** Decisions, constraints and procedures, reviewed
   before they become project memory.
 - **Bring your history.** Import CLAUDE.md, AGENTS.md, Cursor rules, claude-mem,
-  Claude Code's auto memory, transcripts or git history.
+  Claude Code's auto memory, Basic Memory, transcripts or git history. `logos
+  export` writes your memories back out as Basic Memory notes.
 
 Every write returns a receipt, so you can see it working.
 [The Handoff Loop](https://github.com/Coder8124/logos/wiki/The-Handoff-Loop)

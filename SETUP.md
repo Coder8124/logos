@@ -677,7 +677,8 @@ logos memory [add|correct|forget|log|recall|dream|loop|...]  persistent memory a
 logos transcript <checkpoint-slug>              the transcript turns a checkpoint came from
 logos recall --transcripts <query>              keyword search over archived transcripts
 logos review [--candidates|--connections]       accept or reject what waits for your yes
-logos import --from claude-mem|claude-md|cursor-rules|claude-auto-memory|transcripts|git
+logos import --from claude-mem|claude-md|cursor-rules|claude-auto-memory|basic-memory|transcripts|git
+logos export --to basic-memory [--dir DIR]       write memories as Basic Memory notes
 logos watch [--log]                             follow what agents record as it happens
 logos project <name> | rename <old> <new>       a project's dossier, or rename one
 logos config announce|auto|think|deny|prompt|key|activity   settings

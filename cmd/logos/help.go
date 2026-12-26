@@ -14,8 +14,8 @@ import (
 // to know what this is *for*, and fifty lines say "a grab-bag" no matter what
 // the first line claims.
 //
-// So the verbs were folded into twenty commands (see surface.go), the short
-// help lists those twenty one line each, and `logos help all` is the full
+// So the verbs were folded into about twenty commands (see surface.go), the short
+// help lists those one line each, and `logos help all` is the full
 // reference: every form of every command, the retired spellings and what
 // replaced them, and the plumbing hooks run.
 
@@ -42,7 +42,8 @@ Available Commands:
   stats       Patterns, usage, and what your memory leans on
   memory      Add, correct, forget and inspect what logos knows
   review      Accept or reject what is waiting for your yes
-  import      Bring in CLAUDE.md, Cursor rules, claude-mem, transcripts or git history
+  import      Bring in CLAUDE.md, Cursor rules, claude-mem, Basic Memory, transcripts or git
+  export      Write what logos knows as Basic Memory notes
   watch       Follow what agents record as it happens
   project     A project's dossier, or rename one
   config      Settings: announce, auto, think, deny, prompt, key, activity
@@ -167,6 +168,11 @@ BRINGING IT IN
                                       bring claude-mem's observations over as memories
     logos import --from claude-md|cursor-rules|claude-auto-memory [--dir DIR] [--dry-run] [--yes]
                                       queue CLAUDE.md / AGENTS.md, Cursor rules or Claude Code's auto memory for review
+    logos import --from basic-memory [--dir DIR] [--project P] [--dry-run] [--yes]
+                                      queue the observations in Basic Memory's notes for review (default ~/basic-memory)
+    logos export --to basic-memory [--dir DIR] [--project P] [--dry-run] [--force]
+                                      write memories as Basic Memory notes, one per project, in DIR/logos;
+                                      a note that is already there and differs is kept unless --force
     logos import --from transcripts [project] [--harness N] [--path FILE|ID] [--dry-run] [--all-projects]
                                       harvest other agents' transcripts into checkpoint candidates
                                       a redacted copy of each is kept in its conversation's vault
