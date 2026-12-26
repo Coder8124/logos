@@ -125,7 +125,13 @@ func usageSessions(v, project string, days int) error {
 	fmt.Printf("logos stats --usage --sessions — %s, the last %d days (%s – %s)\n",
 		who, days, from.Format(since), now.Format("2 Jan 2006"))
 	if repeats.Sessions == 0 {
-		fmt.Printf("\n· no session for %s in the last %d days in the transcripts your agents keep\n", who, days)
+		// "no session for every project" read as one session missing; across
+		// every project the empty answer is about all of them.
+		none := "no session for " + project
+		if project == "" {
+			none = "no sessions in any project"
+		}
+		fmt.Printf("\n· %s in the last %d days in the transcripts your agents keep\n", none, days)
 		fmt.Printf("  (read from %s where they are installed; --days N looks further back)\n", strings.Join(transcript.Harnesses(), ", "))
 		printTranscriptProblems(problems)
 		return nil

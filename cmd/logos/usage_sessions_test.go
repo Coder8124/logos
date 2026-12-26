@@ -425,6 +425,22 @@ func TestUsageSessionsWithNoTranscriptsSaysSo(t *testing.T) {
 	}
 }
 
+func TestUsageSessionsWithNoTranscriptsAndNoProjectSaysNoSessionsInAnyProject(t *testing.T) {
+	t.Setenv("LOGOS_VAULT", t.TempDir())
+	transcriptsAre(t)
+	out := captureStdout(t, func() {
+		if err := runUsage([]string{"--sessions"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(out, "no session for every project") {
+		t.Errorf("an empty month across every project read as one session missing:\n%s", out)
+	}
+	if !strings.Contains(out, "no sessions in any project in the last 30 days in the transcripts your agents keep") {
+		t.Errorf("an empty month across every project printed:\n%s", out)
+	}
+}
+
 func TestUsageSessionsLooksAsFarBackAsItIsTold(t *testing.T) {
 	t.Setenv("LOGOS_VAULT", t.TempDir())
 	var asked time.Time
