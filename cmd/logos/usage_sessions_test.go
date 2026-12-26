@@ -432,12 +432,18 @@ func TestUsageSessionsLooksAsFarBackAsItIsTold(t *testing.T) {
 	sessionsSince = func(since time.Time) ([]*transcript.Session, []string) { asked = since; return nil, nil }
 	t.Cleanup(func() { sessionsSince = was })
 
+	// By date, not by hours: the window starts at a midnight, and a clock change
+	// inside it makes that midnight an hour more or less than 24-hour days away.
+	// The day is taken before and after, in case the run crosses midnight.
+	firstDay := func() string { return time.Now().AddDate(0, 0, -89).Format(time.DateOnly) + " 00:00" }
+	before := firstDay()
 	out := captureStdout(t, func() {
 		if err := runUsage([]string{"--sessions", "--days", "90"}); err != nil {
 			t.Fatal(err)
 		}
 	})
-	asked90 := asked // the 500-day run below asks again
+	after := firstDay()
+	asked90 := asked.Format(time.DateOnly + " 15:04") // the 500-day run below asks again
 	if year := fmt.Sprint(time.Now().AddDate(0, 0, -499).Year()); !strings.Contains(captureStdout(t, func() {
 		if err := runUsage([]string{"--sessions", "--days", "500"}); err != nil {
 			t.Fatal(err)
@@ -448,8 +454,8 @@ func TestUsageSessionsLooksAsFarBackAsItIsTold(t *testing.T) {
 	if !strings.Contains(out, "the last 90 days") {
 		t.Errorf("the report does not say how far back it read:\n%s", out)
 	}
-	if back := time.Since(asked90).Hours() / 24; back < 89 || back > 90 {
-		t.Errorf("read %.1f days back, want the 90 asked for, today included", back)
+	if asked90 != before && asked90 != after {
+		t.Errorf("read back to %s, want %s: the 90 days asked for, today included", asked90, before)
 	}
 	for _, bad := range []string{"0", "-7", "all", ""} {
 		if err := runUsage([]string{"--sessions", "--days", bad}); err == nil || !strings.Contains(err.Error(), "--days needs how many days back") {
