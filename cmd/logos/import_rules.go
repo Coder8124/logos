@@ -64,6 +64,12 @@ func runImportRules(from string, args []string) error {
 	if err != nil {
 		return err
 	}
+	return queueRuleFiles(from, dir, files, args)
+}
+
+// queueRuleFiles previews what was read, asks, and queues it for review: the
+// half of an import every source shares once its files are read.
+func queueRuleFiles(from, dir string, files []ruleFile, args []string) error {
 	var found []*memory.Memory
 	for _, f := range files {
 		kind := f.kind
@@ -95,6 +101,8 @@ func runImportRules(from string, args []string) error {
 			// is the likeliest reason it is empty, and "none" would read as
 			// Claude Code never having saved anything.
 			where, _ = autoMemoryDir(scope.DenyRoot(dir))
+		case basicMemorySource:
+			where = redactHome(dir)
 		}
 		fmt.Printf("Nothing to import: no %s %s in %s.\n", from, noun(from, 2), where)
 		return nil
@@ -147,8 +155,8 @@ func runImportRules(from string, args []string) error {
 		}
 	}
 	why := "Most of a rules file is convention, so none of it is recalled until you accept it."
-	if from == claudeAutoMemorySource {
-		why = "An agent wrote these, and an agent's word is not a yes, so none is recalled until you accept it."
+	if from == claudeAutoMemorySource || from == basicMemorySource {
+		why = "An agent may have written these, and an agent's word is not a yes, so none is recalled until you accept it."
 	}
 	fmt.Printf("\nEach becomes a proposal in the review queue, labelled source %s, confidence %.2f. %s\n", from, ruleConfidence, why)
 	if dismissed > 0 {
@@ -180,9 +188,12 @@ func runImportRules(from string, args []string) error {
 	if c.masked > 0 {
 		fmt.Printf("%d had a secret-shaped token masked before it was written.\n", c.masked)
 	}
-	if from == claudeAutoMemorySource {
+	switch from {
+	case claudeAutoMemorySource:
 		fmt.Println("They wait in `logos review`; what you accept is recalled by every agent that reads this vault, not only Claude Code.")
-	} else {
+	case basicMemorySource:
+		fmt.Println("They wait in `logos review`; the Basic Memory notes were only read, never changed.")
+	default:
 		fmt.Println("They wait in `logos review`; accept the ones that are operational and leave the conventions to CONTRIBUTING.md.")
 	}
 	fmt.Printf("To undo all of it: logos memory forget --source %s\n", from)
@@ -245,12 +256,16 @@ func noun(from string, n int) string {
 	if from == claudeAutoMemorySource {
 		return plural2(n, "memory", "memories")
 	}
+	if from == basicMemorySource {
+		return plural(n, "observation")
+	}
 	return plural(n, "rule")
 }
 
 // foundLines is the Found list: a line per rules file, but for auto memory a
 // line per folder and scope. Auto memory is one note per file, so a line per
-// file was a line per memory, each saying "1 memory".
+// file was a line per memory, each saying "1 memory". Basic Memory is the same:
+// hundreds of small notes, in a few folders.
 func foundLines(from string, files []ruleFile) []ruleFile {
 	var out []ruleFile
 	at := map[[2]string]int{}
@@ -258,7 +273,7 @@ func foundLines(from string, files []ruleFile) []ruleFile {
 		if f.skip != "" {
 			continue
 		}
-		if from != claudeAutoMemorySource {
+		if from != claudeAutoMemorySource && from != basicMemorySource {
 			out = append(out, f)
 			continue
 		}
@@ -718,23 +733,28 @@ func readAutoMemory(dir, home, project string) ([]ruleFile, error) {
 	return out, nil
 }
 
-// splitAutoMemory separates a note's frontmatter from its body. The fences are
-// whole "---" lines, so an empty block is still a block and a "----" rule in
-// the body is not the end of one.
 func splitAutoMemory(text string) (autoMemoryFront, string, error) {
 	var front autoMemoryFront
+	head, body := splitFrontmatter(text)
+	err := yaml.Unmarshal([]byte(head), &front)
+	return front, body, err
+}
+
+// splitFrontmatter separates a note's frontmatter from its body. The fences are
+// whole "---" lines, so an empty block is still a block and a "----" rule in
+// the body is not the end of one.
+func splitFrontmatter(text string) (front, body string) {
 	// A byte order mark from an editor hid the opening fence, and the
 	// frontmatter's lines were imported as the memory.
 	text = strings.TrimPrefix(text, "\ufeff")
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return front, text, nil
+		return "", text
 	}
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) == "---" {
-			err := yaml.Unmarshal([]byte(strings.Join(lines[1:i], "\n")), &front)
-			return front, strings.Join(lines[i+1:], "\n"), err
+			return strings.Join(lines[1:i], "\n"), strings.Join(lines[i+1:], "\n")
 		}
 	}
-	return front, text, nil
+	return "", text
 }

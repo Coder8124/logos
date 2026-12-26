@@ -36,6 +36,7 @@ func importSources() []importSource {
 		{from: claudeAutoMemorySource, label: "Claude Code's auto memory — queued for review", run: func(args []string) error {
 			return runImportRules(claudeAutoMemorySource, args)
 		}},
+		{from: basicMemorySource, label: "Basic Memory's notes — observations queued for review", run: runImportBasicMemory},
 		{from: "transcripts", label: "agent transcripts — become checkpoint candidates", run: runIngest},
 		{from: "git", label: "this repository's git history — seeds a cold vault", run: runBootstrap},
 	}
