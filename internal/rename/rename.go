@@ -15,7 +15,8 @@
 //
 //	sessions/<name>/            the vault directory checkpoints are filed under
 //	  ...*.md frontmatter       project: <name>, and a [[<name>]] relation
-//	memories/<kind>.md          project=<name> in each line's trailing comment
+//	memories/<kind>/<uid>.md    project=<name> in the line's trailing comment,
+//	                            and again in the memories/<kind>.md digest
 //	activity/*.jsonl            "project":"<name>" on each event
 //	index.db                    memories.project, memory_log.project,
 //	                            sessions.project
@@ -48,7 +49,7 @@ import (
 // visible if the numbers are.
 type Result struct {
 	Checkpoints int // vault session notes rewritten
-	Memories    int // memory lines rewritten in memories/*.md
+	Memories    int // memories refiled, each counted once however many files name it
 	Events      int // activity log events rewritten
 	Rows        int // index rows updated
 	Dir         string
@@ -189,7 +190,7 @@ func Run(db *sql.DB, vaultDir, from, to string, dryRun, merge bool) (Result, err
 		}
 	}
 
-	if res.Memories, err = rewriteMemories(filepath.Join(vaultDir, "memories"), from, to, dryRun); err != nil {
+	if res.Memories, err = rewriteMemories(db, vaultDir, from, to, dryRun); err != nil {
 		return res, err
 	}
 	if res.Events, err = rewriteActivity(filepath.Join(vaultDir, "activity"), from, to, dryRun); err != nil {
@@ -438,42 +439,43 @@ func quoteIfNeeded(s string) string {
 }
 
 // rewriteMemories updates the project= field in the trailing HTML comment on
-// each line of the memory files (see internal/memory/vaultstore.go, which
-// writes it), the review queue and the timeline. Only kind files and the queue
-// are memories; log.md is history about them, so its lines are rewritten but
-// not counted, or a rename would report every memory twice.
+// each memory's line (see internal/memory/vaultstore.go, which writes it), the
+// review queue and the timeline. log.md is history about the memories, so its
+// lines are rewritten but not counted, or a rename would report every memory
+// twice.
+//
+// The memories' own files go through the memory package, which stamps what it
+// writes: see memory.RewriteFiles for what rewriting them from here did.
 //
 // Field-scoped for the same reason retitle is: a memory's text is prose, and a
 // memory whose text mentions the old name is a fact about the old name, not a
 // mis-filed record.
-func rewriteMemories(dir, from, to string, dryRun bool) (int, error) {
-	entries, err := os.ReadDir(dir)
+func rewriteMemories(db *sql.DB, vaultDir, from, to string, dryRun bool) (int, error) {
+	edit := func(line string) (string, bool) { return replaceField(line, "project=", from, to) }
+	count, err := memory.RewriteFiles(db, vaultDir, dryRun, edit)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
-		return 0, err
+		return count, err
 	}
-	count := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+	for _, name := range []string{memory.PendingFile, memory.LogFile} {
+		path := filepath.Join(vaultDir, memory.Dir, name)
+		raw, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
 			continue
 		}
-		path := filepath.Join(dir, e.Name())
-		raw, err := os.ReadFile(path)
 		if err != nil {
 			return count, err
 		}
 		lines := strings.Split(string(raw), "\n")
 		fileChanged := false
 		for i, line := range lines {
-			out, ok := replaceField(line, "project=", from, to)
-			if ok {
-				lines[i] = out
-				if e.Name() != memory.LogFile {
-					count++
-				}
-				fileChanged = true
+			out, ok := edit(line)
+			if !ok {
+				continue
+			}
+			lines[i] = out
+			fileChanged = true
+			if name != memory.LogFile {
+				count++
 			}
 		}
 		if !fileChanged || dryRun {
