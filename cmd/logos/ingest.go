@@ -44,9 +44,11 @@ func runIngest(args []string) error {
 	explicit := flagStr(args, "--path", "")
 
 	rest := positionals(args, "--dry-run", "--all-projects", "--yes", "--keep-transcripts", "--no-keep-transcripts")
-	rest = dropFlag(dropFlag(rest, "--harness"), "--path")
-	wantProject := ""
-	if len(rest) > 0 {
+	rest = dropFlag(dropFlag(dropFlag(rest, "--harness"), "--path"), "--project")
+	// --project too, as every other import source spells it: left in the
+	// words, the flag itself was taken for the project and matched nothing.
+	wantProject := strings.TrimSpace(flagStr(args, "--project", ""))
+	if wantProject == "" && len(rest) > 0 {
 		wantProject = rest[0]
 	}
 

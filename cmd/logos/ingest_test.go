@@ -430,3 +430,24 @@ func TestIngestStatusDoesNotCountATxcriptHarvestAsStranded(t *testing.T) {
 		t.Errorf("status does not say where a txcript harvest's source lives:\n%s", out)
 	}
 }
+
+// --project is how every other import source names one, and the import menu
+// passes it. It used to be read as a project called "--project", so the import
+// found no transcript and said there was nothing to do.
+func TestIngestTakesTheProjectAsAFlagAsWellAsAWord(t *testing.T) {
+	scratchIngest(t)
+	run := func(args ...string) string {
+		return captureStdout(t, func() {
+			if err := runIngest(append(args, "--dry-run")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	word, flag := run("widgets"), run("--project", "widgets")
+	if !strings.Contains(word, "would ingest") {
+		t.Fatalf("the fixture has no transcript for the project:\n%s", word)
+	}
+	if flag != word {
+		t.Errorf("--project read something else:\n%s\nwant\n%s", flag, word)
+	}
+}
