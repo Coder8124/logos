@@ -5,16 +5,17 @@
 // supersedes another, and deciding whether a proposed approach is one somebody
 // already ruled out — and neither should have to import the other to ask.
 //
-// Everything here is deliberately shallow. There is no stemmer, no tokenizer,
-// no model. The judgements it supports are all of the form "close enough to be
-// worth a human's attention", where a near-miss costs a wasted glance and a
-// false confidence costs an afternoon.
+// Everything here is deliberately shallow. There is no stemmer, no
+// dictionary, no model. The judgements it supports are all of the form "close
+// enough to be worth a human's attention", where a near-miss costs a wasted
+// glance and a false confidence costs an afternoon.
 package textmatch
 
 import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Stopwords are the words that say nothing about the subject.
@@ -55,14 +56,21 @@ var Stopwords = map[string]bool{
 // Subject reduces a statement to its distinctive content words.
 func Subject(s string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9')
-	}) {
-		if len(w) > 3 && !Stopwords[w] && !numeric(w) {
+	for _, w := range Words(s) {
+		if distinctive(w) {
 			out[w] = true
 		}
 	}
 	return out
+}
+
+// distinctive: long enough to be a subject, except that a pair of characters is
+// already most of a word in the scripts Words cuts into pairs.
+func distinctive(w string) bool {
+	if first, _ := utf8.DecodeRuneInString(w); Unspaced(first) {
+		return true
+	}
+	return letters(w) > 3 && !Stopwords[w] && !numeric(w)
 }
 
 func numeric(s string) bool {
@@ -86,8 +94,10 @@ func Akin(a, b string) bool {
 	if a == b {
 		return true
 	}
-	n := min(len(a), len(b))
-	return n >= 5 && a[:n] == b[:n]
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return strings.HasPrefix(b, a) && letters(a) >= 5
 }
 
 // AkinStem is a bucket that any two Akin words share: the word itself below
@@ -95,10 +105,14 @@ func Akin(a, b string) bool {
 // otherwise, which a prefix of five or more cannot differ in. So a caller can
 // find a word's akin candidates by bucket instead of trying every word.
 func AkinStem(w string) string {
-	if len(w) < 5 {
-		return w
+	n := 0
+	for i := range w { // by letter: a byte offset can land inside one
+		if n == 5 {
+			return w[:i]
+		}
+		n++
 	}
-	return w[:5]
+	return w
 }
 
 // Overlap measures containment, not Jaccard.
@@ -246,10 +260,8 @@ var shortFunctionWords = map[string]bool{
 // shared subject that hides a changed one.
 func factWords(s string) map[string]bool {
 	out := Subject(s)
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9')
-	}) {
-		if len(w) <= 3 && !shortFunctionWords[w] && !numeric(w) {
+	for _, w := range Words(s) {
+		if letters(w) <= 3 && !shortFunctionWords[w] && !numeric(w) {
 			out[w] = true
 		}
 	}
@@ -284,11 +296,7 @@ func stemLike(a, b string) bool {
 	if a == b {
 		return true
 	}
-	const stem = 5
-	if len(a) < stem || len(b) < stem {
-		return false
-	}
-	return a[:stem] == b[:stem]
+	return letters(a) >= 5 && AkinStem(a) == AkinStem(b)
 }
 
 // Negations are the ways people call something off. Cheap and blunt, but the
@@ -440,8 +448,8 @@ func swapsPredicate(wa, wb []string) bool {
 // is "retries are on", not a different value.
 func words(s string) []string {
 	var out []string
-	for _, w := range strings.FieldsFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '-' && r != '.'
+	for _, w := range strings.FieldsFunc(Fold(s), func(r rune) bool {
+		return notWordRune(r) && r != '-' && r != '.'
 	}) {
 		if w = strings.TrimRight(w, "."); w != "" {
 			out = append(out, w)

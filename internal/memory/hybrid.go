@@ -4,6 +4,9 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/Coder8124/logos/internal/textmatch"
 )
 
 // Hybrid retrieval for memory: BM25 lexical fused with vector similarity by
@@ -444,6 +447,11 @@ func stem(w string) string {
 	if len(w) < 3 || strings.ContainsAny(w, "0123456789") {
 		return w
 	}
+	for i := 0; i < len(w); i++ {
+		if w[i] >= utf8.RuneSelf {
+			return w // English rules, applied to bytes: neither fits
+		}
+	}
 	if s, ok := stemOf[w]; ok {
 		return s
 	}
@@ -554,27 +562,20 @@ var stop = map[string]bool{
 	"that": true, "this": true, "at": true, "be": true, "as": true, "by": true,
 }
 
-// tokenize lowercases and keeps alphanumeric words, dropping stopwords so the
-// lexical signal is the content terms that actually distinguish documents.
+// tokenize splits a text into its words, dropping stopwords and single letters
+// so the lexical signal is the content terms that actually distinguish
+// documents. A single Chinese or Japanese character is a word, not a letter.
 func tokenize(s string) []string {
 	var out []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() > 1 {
-			w := cur.String()
-			if !stop[w] {
-				out = append(out, w)
-			}
-		}
-		cur.Reset()
-	}
-	for _, r := range strings.ToLower(s) {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			cur.WriteRune(r)
-		} else {
-			flush()
+	for _, w := range textmatch.Words(s) {
+		if len(w) > 1 && !stop[w] && !loneLetter(w) {
+			out = append(out, w)
 		}
 	}
-	flush()
 	return out
+}
+
+func loneLetter(w string) bool {
+	r, n := utf8.DecodeRuneInString(w)
+	return n == len(w) && !textmatch.Unspaced(r)
 }
