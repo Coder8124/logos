@@ -483,8 +483,50 @@ func runResume(args []string) error {
 	// Before the pack, so a session that ended without a checkpoint is in the
 	// handoff it is missing from. The SessionStart hook runs this command, so
 	// every Claude Code session start sweeps too.
-	if auto.On(ix.Vault, auto.Checkpoint) {
-		say(ingest.ResumeSweep(ix.Vault, project, time.Now()))
+	sweep := func() {
+		if auto.On(ix.Vault, auto.Checkpoint) {
+			say(ingest.ResumeSweep(ix.Vault, project, time.Now()))
+		}
+	}
+	sweep()
+
+	// Nobody named a project and this folder has no checkpoint: ask, rather
+	// than answer "nothing recorded" to someone in the wrong directory. After
+	// the sweep, which may have just written this folder's first one. A name
+	// in LOGOS_PROJECT was given on purpose, so it is not questioned.
+	typed := len(args) > 0 && !isFlagToken(args[0])
+	if !typed && conversation == "" && os.Getenv("LOGOS_PROJECT") == "" && pickerAllowed(asJSON) {
+		last, err := session.Latest(ix.Vault, project)
+		if err != nil {
+			return err
+		}
+		convs, err := session.Conversations(ix.Vault, project)
+		if err != nil {
+			return err
+		}
+		if last == nil && len(convs) == 0 {
+			others, err := otherProjects(ix.Vault, project)
+			var chosen *session.RecentProject
+			ok := true
+			if err == nil && len(others) > 0 {
+				chosen, ok, err = chooseResumeProject(project, others)
+			}
+			switch {
+			case err != nil:
+				fmt.Fprintf(os.Stderr, "logos: could not show the project picker (%v) — resuming %s\n", err, project)
+			case !ok:
+				cancelledPick()
+				return nil
+			case chosen != nil:
+				fmt.Printf("Resuming %s, not %s.", chosen.Name, project)
+				if dir := projectFolder(*chosen); dir != "" {
+					fmt.Printf(" Its folder is %s.", redactHome(dir))
+				}
+				fmt.Print("\n\n")
+				project = chosen.Name
+				sweep()
+			}
+		}
 	}
 
 	// One conversation rather than the whole project: named on the command

@@ -504,11 +504,18 @@ func positionals(args []string, boolFlags ...string) []string {
 	return out
 }
 
+// sameProject compares two spellings as the vault files them, so a project
+// named from its checkpoints (my-app) finds the work another tool recorded
+// under its folder's name (My App).
+func sameProject(a, b string) bool {
+	return strings.EqualFold(a, b) || (session.SafeScope(a) != "" && session.SafeScope(a) == session.SafeScope(b))
+}
+
 func projectMatches(candidate, want string) bool {
 	if candidate == "" {
 		return false
 	}
-	return strings.EqualFold(candidate, want) || strings.EqualFold(filepath.Base(candidate), want)
+	return sameProject(candidate, want) || sameProject(filepath.Base(candidate), want)
 }
 
 func orUnattributed(p string) string {

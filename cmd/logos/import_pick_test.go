@@ -122,7 +122,7 @@ func TestASourceThatFailsFromTheMenuIsNamedInTheExitError(t *testing.T) {
 	t.Setenv("LOGOS_HOOK", "")
 	t.Setenv("LOGOS_VAULT", filepath.Join(t.TempDir(), "no-vault-here"))
 	ticks(t, 0, picked, 5)
-	err := runImport(nil)
+	err := runImport([]string{"--project", "shop"})
 	if err == nil || !strings.Contains(err.Error(), "1 of 1 sources failed: transcripts") {
 		t.Fatalf("got %v, want the failed source named", err)
 	}
