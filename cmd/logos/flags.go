@@ -93,6 +93,7 @@ var commandFlags = map[string]flagSpec{
 	"sessions": {valued: []string{"--close"}},
 	"why":      {numeric: []string{"--limit", "-n"}},
 	"ledger":   {},
+	"export":   {valued: []string{"--to", "--dir", "--project"}, bare: []string{"--dry-run", "--force"}},
 	"recall":   {valued: []string{"--project"}, numeric: []string{"--limit"}, bare: []string{"--all-projects", "--transcripts", "--json"}},
 	"usage":    {valued: []string{"--usd", "--wpm", "--days"}, bare: []string{"--week", "--month", "--each", "--sessions"}},
 	"show":     {bare: []string{"--all"}},

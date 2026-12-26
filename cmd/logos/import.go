@@ -44,9 +44,11 @@ func runImport(args []string) error {
 	switch from {
 	case claudeMDSource, cursorRulesSource, claudeAutoMemorySource:
 		return runImportRules(from, args)
+	case basicMemorySource:
+		return runImportBasicMemory(args)
 	}
 	if from != claudeMemSource {
-		return fmt.Errorf("usage: logos import                     (at a terminal: a menu of the sources)\n       logos import --from claude-mem [--db PATH] [--project P] [--dry-run] [--yes]\n       logos import --from claude-mem --auto   (what the import switch runs)\n       logos import --from claude-md|cursor-rules|claude-auto-memory [--dir DIR] [--project P] [--dry-run] [--yes]\n       logos import --from git ...             (seed from git history; see logos help all)")
+		return fmt.Errorf("usage: logos import                     (at a terminal: a menu of the sources)\n       logos import --from claude-mem [--db PATH] [--project P] [--dry-run] [--yes]\n       logos import --from claude-mem --auto   (what the import switch runs)\n       logos import --from claude-md|cursor-rules|claude-auto-memory [--dir DIR] [--project P] [--dry-run] [--yes]\n       logos import --from basic-memory [--dir DIR] [--project P] [--dry-run] [--yes]\n       logos import --from git ...             (seed from git history; see logos help all)")
 	}
 	if hasFlag(args, "--auto") {
 		return runImportAuto()

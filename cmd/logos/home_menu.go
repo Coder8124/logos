@@ -25,7 +25,7 @@ var homeRows = []homeRow{
 	{"stats", "stats    patterns, usage, what memory leans on"},
 	{"memory", "memory   what logos knows"},
 	{"review", "review   accept or reject what is waiting for your yes"},
-	{"import", "import   bring in CLAUDE.md, Cursor rules, claude-mem, git"},
+	{"import", "import   bring in CLAUDE.md, Cursor rules, claude-mem, Basic Memory, git"},
 	{"watch", "watch    follow what agents record as it happens"},
 	{"config", "config   settings"},
 	{"index", "index    rebuild the cache from the vault"},

@@ -34,6 +34,8 @@ func TestHelpAllNamesEveryFlagTheParsersAccept(t *testing.T) {
 		{"ingest", "--path"},
 		{"bootstrap", "--dir"},
 		{"import", "--from claude-mem"},
+		{"import", "--from basic-memory"},
+		{"export", "--to basic-memory"},
 		{"why", "--limit"},
 		// Not flags but whole verbs, and the shipped context-connect skill tells
 		// users to run both — so they were discoverable from the plugin and not

@@ -214,6 +214,8 @@ func run(cmd string, args []string) (err error) {
 		err = runBootstrap(args)
 	case cmd == "import":
 		err = runImport(args)
+	case cmd == "export":
+		err = runExport(args)
 	case cmd == "insights":
 		err = runInsights(args)
 	case cmd == "usage":
