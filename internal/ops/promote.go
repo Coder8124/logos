@@ -312,13 +312,19 @@ func saidLater(r, by *held) bool {
 
 // supersessions is, for each of keys that a later decision replaced, the one
 // that replaced it last.
-func supersessions(keys []string, byKey map[string]*held) map[string]*held {
+//
+// One a session replaced or closed is nobody's reversal: marking the decision
+// that outlived it would send a reader to the abandoned answer.
+func supersessions(keys []string, byKey map[string]*held, st session.Standings) map[string]*held {
 	akin := newAkinIndex(byKey)
 	out := map[string]*held{}
 	for _, k := range keys {
 		h := byKey[k]
 		var by *held
 		for _, r := range akin.candidates(h) {
+			if st.Of(session.EntryRef{Kind: session.KindDecision, Key: r.key}).Retired() {
+				continue
+			}
 			if replaces(h, r) && (by == nil || saidLater(r, by)) {
 				by = r
 			}

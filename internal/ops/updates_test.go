@@ -159,36 +159,26 @@ func TestADecisionConfirmedFromWorktreesIsStillProposedForTheProjectItWasMadeIn(
 	}
 }
 
-func TestConfirmingADecisionKeepsItWithoutStrikingItsNeighbour(t *testing.T) {
+func TestConfirmingADecisionClearsTheNoteThatALaterOneMayHaveReplacedIt(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	start := time.Now().Add(-time.Hour)
 	sittingAt(t, db, vault, start, "conv-1", 0, cookieDecision)
 	id := idOf(t, db, vault, cookieDecision)
 	sittingAt(t, db, vault, start, "conv-2", 5, jwtReversal)
-	struck := func() string {
+	written := func() string {
 		t.Helper()
 		l, err := WriteLedger(vault, "kestrel", "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := os.ReadFile(filepath.Join(vault, l.Path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(line, "- ~~") {
-				out = append(out, line)
-			}
-		}
-		return strings.Join(out, "\n")
+		return readLedger(t, vault, l)
 	}
-	if got := struck(); !strings.Contains(got, "signed cookies, not JWTs") {
-		t.Fatalf("the later answer should have struck the first:\n%s", got)
+	if got := written(); maybeReplaced(got, cookieDecision) == "" {
+		t.Fatalf("the later answer should have put a note on the first:\n%s", got)
 	}
 	saying(t, db, vault, "conv-3", start.Add(10*time.Minute), "confirm "+id)
-	if got := struck(); got != "" {
-		t.Errorf("a confirmed decision, or its neighbour, is struck:\n%s", got)
+	if got := written(); strings.Contains(got, "may have been replaced by") {
+		t.Errorf("a confirmed decision, or its neighbour, is marked:\n%s", got)
 	}
 }
 
