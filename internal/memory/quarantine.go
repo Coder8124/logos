@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+	"unicode/utf8"
 )
 
 // Quarantine is consent before learning applied to the memory a machine writes
@@ -224,6 +225,31 @@ func AutoAccepted(db *sql.DB, since int64) ([]Memory, error) {
 		}
 		m.Kind = Kind(kind)
 		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// AcceptedDecisions is the text of every decision promoted from project's
+// checkpoints, or from one of its worktrees', that a person accepted. One the
+// review switch accepted is left out: nobody has said yes to it yet, and only
+// a yes makes a decision something an agent may not replace on its own.
+func AcceptedDecisions(db *sql.DB, project string) ([]string, error) {
+	rows, err := db.Query(
+		`SELECT text FROM memories
+		  WHERE source = ? AND quarantined = 0 AND superseded = 0 AND auto_accepted = 0
+		    AND (project = ? OR substr(project, 1, ?) = ?)
+		  ORDER BY id`, SourceCheckpoints, project, utf8.RuneCountInString(project)+1, project+"/")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }

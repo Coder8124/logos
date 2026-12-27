@@ -16,8 +16,10 @@
 package contextpack
 
 import (
+	"cmp"
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -156,6 +158,12 @@ type Pack struct {
 	// them with `logos review --stale` — said, so a handoff that is suddenly
 	// shorter does not read as rulings lost.
 	Retired int `json:"retired,omitempty"`
+	// Settled is how many entries were left out because a later session's
+	// updates replaced or closed them; SettledErr is why that could not be
+	// worked out, in which case everything is handed over as recorded.
+	Settled    int   `json:"settled,omitempty"`
+	SettledErr error `json:"-"`
+	standings  session.Standings
 	// Reader is who asked, when the caller said. See Request.Agent.
 	Reader string `json:"reader,omitempty"`
 	// NoDistilOffer is the distil switch turned off: an auto record still
@@ -361,11 +369,18 @@ func Build(ix *index.Index, embed *provider.Provider, embedModel string, req Req
 	// parallel trees must not hand each other their stopping places.
 	var reviews map[string]session.Review
 	if scope := p.Continuity(); scope != "" && ix.Vault != "" {
-		all, err := session.History(ix.Vault, scope, checkpointDepth)
-		if (err != nil || len(all) == 0) && p.Worktree != "" {
-			if all, err = session.History(ix.Vault, p.scope(), checkpointDepth); err == nil && len(all) > 0 {
+		all, err := session.History(ix.Vault, scope, session.UpdatesReach)
+		// A worktree whose checkpoints only update earlier entries has no
+		// stopping place of its own yet: they are kept aside, for the decisions
+		// they recorded, and the project's is still what it inherits.
+		var updates []session.Checkpoint
+		if p.Worktree != "" && !hasWork(all) {
+			own, ownErr := all, err
+			if all, err = session.History(ix.Vault, p.scope(), session.UpdatesReach); err == nil && (hasWork(all) || len(own) == 0 && len(all) > 0) {
 				p.Inherited = true
-				scope = p.scope()
+				scope, updates = p.scope(), own
+			} else if len(own) > 0 {
+				all, err = own, ownErr
 			}
 		}
 		// The verdicts are read from the scope the rulings were, so an
@@ -390,9 +405,12 @@ func Build(ix *index.Index, embed *provider.Provider, embedModel string, req Req
 		if err == nil && len(all) > 0 && req.Dir != "" {
 			all, p.OtherRepo = sameRepository(all, req.Dir)
 		}
+		if err == nil && len(updates) > 0 {
+			all = append(updates, all...)
+			slices.SortStableFunc(all, func(a, b session.Checkpoint) int { return cmp.Compare(b.TS, a.TS) })
+		}
 		if err == nil && len(all) > 0 {
-			p.Checkpoint = &all[0]
-			p.History = all[1:]
+			p.Checkpoint, p.History = stoppedAt(all)
 			p.historyScope = scope
 			p.resolveIntent(ix.Vault, scope)
 		}
@@ -400,6 +418,7 @@ func Build(ix *index.Index, embed *provider.Provider, embedModel string, req Req
 	p.Reader = req.Agent
 	p.noteDrift(req.Dir)
 	p.applyReviews(reviews)
+	p.applyUpdates(db, ix.Vault)
 	p.markRulings(req.Dir, reviews)
 	p.sourceRulings(ix.Vault)
 	// Uncommitted notes get no such fallback. A checkpoint is a finished record
@@ -1107,6 +1126,79 @@ func (p *Pack) measureRuling(a *gitstate.Anchors, f string, ts int64, recorded s
 	p.RulingDrift[k] = &d
 }
 
+// hasWork is whether any of these checkpoints is more than updates.
+func hasWork(cps []session.Checkpoint) bool {
+	return slices.ContainsFunc(cps, func(c session.Checkpoint) bool { return !c.OnlyUpdates() })
+}
+
+// stoppedAt picks the checkpoint work resumes from out of a project's newest,
+// and the few before it. One that only answers for earlier entries is not
+// where anything stopped: it goes with the history, so the decisions it
+// replaced are still read, and does not use up one of history's few places.
+func stoppedAt(all []session.Checkpoint) (*session.Checkpoint, []session.Checkpoint) {
+	at := max(slices.IndexFunc(all, func(c session.Checkpoint) bool { return !c.OnlyUpdates() }), 0)
+	var hist []session.Checkpoint
+	for i, n := 0, 1; i < len(all) && n < checkpointDepth; i++ {
+		if i == at {
+			continue
+		}
+		hist = append(hist, all[i])
+		if !all[i].OnlyUpdates() {
+			n++
+		}
+	}
+	return &all[at], hist
+}
+
+// applyUpdates leaves out the entries a later session replaced or closed, the
+// way applyReviews leaves out the ones a person retired, and keeps where the
+// rest stand for the render to mark the disputed ones.
+func (p *Pack) applyUpdates(db *sql.DB, vaultDir string) {
+	if p.Checkpoint == nil {
+		return
+	}
+	st, err := entries.Standings(db, vaultDir, p.historyScope)
+	if err != nil {
+		p.SettledErr = err
+		return
+	}
+	p.standings = st
+	left := map[*session.Standing]bool{}
+	prune := func(c session.Checkpoint) session.Checkpoint {
+		c, out := st.Prune(c)
+		for _, s := range out {
+			left[s] = true
+		}
+		return c
+	}
+	cp := prune(*p.Checkpoint)
+	p.Checkpoint = &cp
+	hist := make([]session.Checkpoint, 0, len(p.History))
+	for _, c := range p.History {
+		hist = append(hist, prune(c))
+	}
+	p.History = hist
+	p.Settled = len(left)
+}
+
+// disputed is the warning after an entry two sessions disagree about, "" for
+// one that simply stands.
+func (p *Pack) disputed(kind session.EntryKind, text string) string {
+	if n := p.standings.Note(p.standings.Of(session.RefOf(kind, text))); n != "" {
+		return " — ⚠ " + n
+	}
+	return ""
+}
+
+// withDisputes is a list as the render prints it, disputes marked.
+func (p *Pack) withDisputes(kind session.EntryKind, items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it+p.disputed(kind, it))
+	}
+	return out
+}
+
 // applyReviews drops the rulings a person retired with `logos review --stale`
 // from every checkpoint the pack hands over. The checkpoints on disk keep them
 // — a checkpoint is what was said at the time — but a ruling someone looked at
@@ -1190,14 +1282,19 @@ func (p *Pack) loadPromoted(db *sql.DB, vaultDir string) {
 		p.PromotedErr = err
 		return
 	}
-	ids := map[int64]bool{}
+	ids, texts := map[int64]bool{}, map[string]bool{}
 	for _, m := range mems {
 		if m.Source == memory.SourceCheckpoints && (m.Project == p.scope() || m.Project == p.Continuity()) {
-			p.Promoted = append(p.Promoted, m)
 			ids[m.ID] = true
+			// Still taken out of the lists below: a decision a later session
+			// replaced is no more current as a memory than as a checkpoint line.
+			if !p.standings.Retired(session.KindDecision, m.Text) {
+				p.Promoted = append(p.Promoted, m)
+			}
+			texts[strings.TrimSpace(m.Text)] = true
 		}
 	}
-	if len(p.Promoted) == 0 {
+	if len(ids) == 0 {
 		return
 	}
 	related := p.Related[:0:0]
@@ -1210,10 +1307,6 @@ func (p *Pack) loadPromoted(db *sql.DB, vaultDir string) {
 	// The project profile reads every context memory as a goal, so a promoted
 	// decision was printed there twice more: once as a goal, once as known.
 	if pr := p.Project; pr != nil {
-		texts := map[string]bool{}
-		for _, m := range p.Promoted {
-			texts[strings.TrimSpace(m.Text)] = true
-		}
 		kept := pr.Memories[:0:0]
 		for _, m := range pr.Memories {
 			if !ids[m.ID] {

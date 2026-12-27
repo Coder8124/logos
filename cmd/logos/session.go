@@ -182,7 +182,7 @@ func runCheckpoint(args []string) error {
 	if project == "" {
 		return fmt.Errorf("usage: logos checkpoint [project] [--task ...] [--intent ...] [--next ...] " +
 			"[--decided ...] [--failed ...] [--verified ...] [--blocker ...] [--ran ...] " +
-			"[--question ...] [--file ...] [--handoff <agent>] [--host-session <id>] [--at <time>]\n" +
+			"[--question ...] [--update ...] [--file ...] [--handoff <agent>] [--host-session <id>] [--at <time>]\n" +
 			"       ...or pipe a markdown checkpoint on stdin")
 	}
 	c := &session.Checkpoint{Project: project, Agent: agentName()}
@@ -216,6 +216,8 @@ func runCheckpoint(args []string) error {
 			c.Commands = append(c.Commands, val())
 		case "--question":
 			c.Questions = append(c.Questions, val())
+		case "--update":
+			c.Updates = append(c.Updates, val())
 		case "--file":
 			c.Files = append(c.Files, val())
 		case "--handoff", "--to":
@@ -361,6 +363,11 @@ func runCheckpoint(args []string) error {
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "logos: the checkpoint is saved, but promoting its decisions failed: %v\n", err)
+		}
+		// No offers for a dated checkpoint: it is about a moment that has
+		// passed, and what stands now is not a question for it.
+		for _, said := range ops.UpdatesReceipt(ix.DB, ix.Vault, *c, earlier, !dated, advice.CLI.Updates) {
+			fmt.Println(said)
 		}
 	}
 	// Deliberately not "run `logos index` to make it searchable" any more. That
@@ -854,6 +861,9 @@ func merge(dst *session.Checkpoint, src session.Checkpoint) {
 	}
 	if len(dst.Blockers) == 0 {
 		dst.Blockers = src.Blockers
+	}
+	if len(dst.Updates) == 0 {
+		dst.Updates = src.Updates
 	}
 	if len(dst.Commands) == 0 {
 		dst.Commands = src.Commands

@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/Coder8124/logos/internal/entries"
+	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/ops"
 )
 
@@ -24,7 +27,20 @@ func runLedger(args []string) error {
 	// Measured against this checkout only when it is the project's: a dead end
 	// recorded at a commit in another repository has no history here, and
 	// measuring it against the wrong one would say nothing changed.
-	l, err := ops.WriteLedger(vaultPath(), project, repoHere(project))
+	ix, err := openIndexQuiet()
+	if err != nil {
+		return err
+	}
+	defer ix.Close()
+	if err := memory.Init(ix.DB); err != nil {
+		return err
+	}
+	base, _, _ := strings.Cut(project, "/")
+	accepted, err := entries.Accepted(ix.DB, base)
+	if err != nil {
+		return err
+	}
+	l, err := ops.WriteLedger(vaultPath(), project, repoHere(project), accepted)
 	if err != nil {
 		return err
 	}

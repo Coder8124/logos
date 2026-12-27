@@ -501,6 +501,7 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 		Blockers:  argList(args, "blockers"),
 		Commands:  argList(args, "commands"),
 		Questions: argList(args, "questions"),
+		Updates:   argList(args, "updates"),
 		Files:     argList(args, "files"),
 		Next:      argStr(args, "next"),
 		HandoffTo: handoffTo,
@@ -575,6 +576,9 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 	}
 	if perr != nil {
 		msg += fmt.Sprintf(" The checkpoint is saved, but promoting its decisions failed: %v.", perr)
+	}
+	for _, said := range ops.UpdatesReceipt(s.DB, s.vault, *c, earlier, true, advice.MCP.Updates) {
+		msg += " " + said
 	}
 	if handoffTo != "" {
 		msg += fmt.Sprintf(" Handed off to %s — they can call resume(%q).", handoffTo, c.Project)

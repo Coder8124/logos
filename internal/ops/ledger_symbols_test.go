@@ -25,7 +25,7 @@ func TestTheLedgerReadsTheHistoryResumeShows(t *testing.T) {
 	if err := session.Commit(db, dir, &session.Checkpoint{Project: "c", Decisions: []string{"keep it, because"}}); err != nil {
 		t.Fatal(err)
 	}
-	l, err := WriteLedger(dir, "C++", "")
+	l, err := WriteLedger(dir, "C++", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

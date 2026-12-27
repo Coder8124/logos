@@ -110,7 +110,7 @@ func (r *RecallResult) searchEntries(db *sql.DB, q RecallQuery) {
 	if q.Vault == "" {
 		return
 	}
-	all, unread, err := entries.Collect(q.Vault, entries.Options{Project: q.Project})
+	all, unread, err := entries.Collect(q.Vault, entries.Options{Project: q.Project, DB: db})
 	if err != nil {
 		r.Notes = append(r.Notes, "Checkpoints were not searched: "+err.Error())
 		return

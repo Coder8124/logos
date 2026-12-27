@@ -176,9 +176,14 @@ func Search(es []Entry, question string, k int) []Entry {
 		if s.matched < need || s.coverage < alongside {
 			continue
 		}
-		if out = append(out, es[s.i]); k > 0 && len(out) == k {
-			break
-		}
+		out = append(out, es[s.i])
+	}
+	// What was replaced or closed still answers "did we ever", marked as such,
+	// but never ahead of something that stands, nor in its place: cut to k only
+	// after the sort, or k retired entries would push out the one that holds.
+	sort.SliceStable(out, func(a, b int) bool { return !out[a].Retired() && out[b].Retired() })
+	if k > 0 && len(out) > k {
+		out = out[:k]
 	}
 	return out
 }

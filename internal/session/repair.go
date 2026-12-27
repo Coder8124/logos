@@ -45,7 +45,7 @@ func (c *Checkpoint) Repair() int {
 		at   *[]string
 	}{
 		{"decisions", &c.Decisions}, {"failed", &c.Failed}, {"verified", &c.Verified},
-		{"blockers", &c.Blockers}, {"commands", &c.Commands}, {"questions", &c.Questions}, {"files", &c.Files},
+		{"blockers", &c.Blockers}, {"updates", &c.Updates}, {"commands", &c.Commands}, {"questions", &c.Questions}, {"files", &c.Files},
 	}
 	named := map[string]*[]string{}
 	for _, l := range lists {

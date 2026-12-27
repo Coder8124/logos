@@ -69,8 +69,12 @@ type Checkpoint struct {
 	// log never saw run — see package claims. A copy of those lines, not a
 	// flag on each, so a checkpoint written before this existed reads the same
 	// and a reader of the file sees the doubt under its own heading.
-	Unseen    []string `json:"unseen,omitempty"`
-	Blockers  []string `json:"blockers,omitempty"`
+	Unseen   []string `json:"unseen,omitempty"`
+	Blockers []string `json:"blockers,omitempty"`
+	// Updates is what this session says about entries earlier ones recorded:
+	// `confirm d-4f2a91`, `replace d-4f2a91: ...`, `close q-81c0de: ...`. See
+	// ParseUpdate.
+	Updates   []string `json:"updates,omitempty"`
 	Commands  []string `json:"commands,omitempty"`
 	Questions []string `json:"questions,omitempty"`
 	Files     []string `json:"files,omitempty"`
@@ -203,7 +207,8 @@ func (c Checkpoint) Empty() bool {
 		// otherwise have to re-establish by running the suite itself. Commands
 		// deliberately do not count — a list of invocations with no claim
 		// attached records what was typed, not what is true.
-		len(c.Verified) == 0 && len(c.Blockers) == 0
+		len(c.Verified) == 0 && len(c.Blockers) == 0 &&
+		len(c.Updates) == 0
 }
 
 // Commit writes the checkpoint to the vault and closes the project's open
@@ -335,6 +340,7 @@ func Commit(db *sql.DB, vaultDir string, c *Checkpoint) error {
 	// Masked here, after the notes are folded and before anything is written,
 	// so no path to the file skips it.
 	c.Redactions = c.maskSecrets()
+	c.carryReplacements()
 	if c.Empty() {
 		return fmt.Errorf("nothing to checkpoint — record some progress first")
 	}
@@ -443,6 +449,7 @@ func (c *Checkpoint) maskSecrets() []secret.Redaction {
 		c.Unseen[i], _ = secret.Mask("", c.Unseen[i])
 	}
 	all("Blockers", c.Blockers)
+	all("Updates", c.Updates)
 	all("Commands", c.Commands)
 	all("Questions", c.Questions)
 	all("Files", c.Files)

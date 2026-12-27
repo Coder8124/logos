@@ -24,6 +24,7 @@ type Ledger struct {
 	RuledOut    int    // dead ends still standing
 	MayNotHold  int    // of those, the ones whose named files changed since
 	Retired     int    // dead ends a person retired with `logos review --stale`
+	Settled     int    // dead ends and questions a later session replaced or closed
 	Questions   int    // open questions
 	Worktrees   int    // linked worktree scopes read alongside the project's own
 	Repaired    int    // list lines read without the tool-call tags they were saved with
@@ -51,7 +52,10 @@ type Ledger struct {
 // it loses nothing. No model either: everything in it is a checkpoint's own
 // structured field, quoted and cited, and what it adds around them says what
 // was recorded and when — history, not a rulebook.
-func WriteLedger(vaultDir, project, repoDir string) (Ledger, error) {
+//
+// accepted is the decisions the user accepted into memory (entries.Accepted),
+// which no session's update takes out of force.
+func WriteLedger(vaultDir, project, repoDir string, accepted map[string]bool) (Ledger, error) {
 	scope := session.HistoryScope(vaultDir, project)
 	if scope == "" {
 		return Ledger{}, fmt.Errorf("project name %q has no letters or digits to find its checkpoints by", project)
@@ -84,7 +88,11 @@ func WriteLedger(vaultDir, project, repoDir string) (Ledger, error) {
 		// project whose name was mistyped is a wrong answer, not no answer.
 		return Ledger{}, fmt.Errorf("no checkpoints for %q, so there is no history to derive a ledger from", scope)
 	}
-	text, l := renderLedger(scope, scopes, gitstate.NewAnchors(repoDir))
+	st, err := session.ReadStandings(vaultDir, project, accepted)
+	if err != nil {
+		return Ledger{}, err
+	}
+	text, l := renderLedger(scope, scopes, st, gitstate.NewAnchors(repoDir))
 	l.Path = path.Join(session.CheckpointDir, scope, session.LedgerFile)
 	// No lock: the content is a function of the checkpoints, and the write is
 	// an atomic rename, so two passes racing leave one whole ledger either way.
@@ -103,6 +111,9 @@ func LedgerReceipt(l Ledger) string {
 	retired := ""
 	if l.Retired > 0 {
 		retired = fmt.Sprintf(", %d retired in review", l.Retired)
+	}
+	if l.Settled > 0 {
+		retired += fmt.Sprintf(", %d replaced or closed by later sessions", l.Settled)
 	}
 	wts := ""
 	if l.Worktrees > 0 {
@@ -150,7 +161,7 @@ type scoped struct {
 // clock, no map order — so the same checkpoints rebuild it byte for byte.
 // scopes is the project's own folder first, when it has checkpoints, then its
 // worktrees in name order.
-func renderLedger(scope string, scopes []scoped, a *gitstate.Anchors) (string, Ledger) {
+func renderLedger(scope string, scopes []scoped, st session.Standings, a *gitstate.Anchors) (string, Ledger) {
 	// One history for the dead ends and questions, newest first across every
 	// folder, each checkpoint ruled on by its own folder's review verdicts.
 	var hist []session.Checkpoint
@@ -219,57 +230,74 @@ func renderLedger(scope string, scopes []scoped, a *gitstate.Anchors) (string, L
 	var standing, struck []string
 	listed := map[string]bool{}
 	for _, sc := range scopes {
-		s, x := decisionLines(sc.hist, cite, listed)
+		s, x := decisionLines(sc.hist, st, cite, listed)
 		standing, struck = append(standing, s...), append(struck, x...)
 	}
 	l.InForce, l.Superseded = len(standing), len(struck)
 	b.WriteString("## Decisions in force\n\n")
 	b.WriteString("_Each as last worded. Struck through: a later checkpoint took the same question up differently " +
-		"after the struck answer was last recorded — not one carried beside it in a parallel conversation._\n\n")
+		"after the struck answer was last recorded — not one carried beside it in a parallel conversation — or replaced or closed it by its ID._\n\n")
 	section(&b, append(standing, struck...))
 
 	rulings, ruleOrder := rulingsIn(hist, reviewsOf, a)
-	var live, retired []string
+	var live, retired, settled []string
 	for _, k := range ruleOrder {
 		r := rulings[k]
 		if r.retired {
 			retired = append(retired, fmt.Sprintf("- ~~%s~~ — retired with `logos review --stale` — %s\n", deadEnd(r.text), cite(r.slugs)))
 			continue
 		}
-		line := fmt.Sprintf("- %s — %s\n", deadEnd(r.text), cite(r.slugs))
+		if s := st.Of(session.RefOf(session.KindDeadEnd, r.text)); s.Retired() {
+			settled = append(settled, fmt.Sprintf("- ~~%s~~ — %s — %s\n", deadEnd(r.text), quote(st.Note(s)), cite(r.slugs)))
+			continue
+		}
+		line := fmt.Sprintf("- %s — %s\n", deadEnd(r.text), cite(r.slugs)) + disputeLine(st, session.KindDeadEnd, r.text)
 		if r.drift != nil {
 			line += "  - ⚠ " + quote(r.drift.Note()) + "\n"
 			l.MayNotHold++
 		}
 		live = append(live, line)
 	}
-	l.RuledOut, l.Retired = len(live), len(retired)
+	l.RuledOut, l.Retired, l.Settled = len(live), len(retired), len(settled)
 	b.WriteString("## Ruled out\n\n")
 	if a != nil {
 		b.WriteString("_Each stands until the files it names change; then it is flagged, not dropped._\n\n")
 	} else {
 		b.WriteString("_Not measured against the code: the ledger was not built from the project's repository._\n\n")
 	}
-	section(&b, append(live, retired...))
+	section(&b, append(append(live, retired...), settled...))
 
 	questions, qOrder := questionsIn(hist)
-	var open []string
+	var open, answered []string
 	for _, k := range qOrder {
 		q := questions[k]
-		open = append(open, fmt.Sprintf("- %s — %s\n", quote(q.text), cite(q.slugs)))
+		if s := st.Of(session.RefOf(session.KindQuestion, q.text)); s.Retired() {
+			answered = append(answered, fmt.Sprintf("- ~~%s~~ — %s — %s\n", quote(q.text), quote(st.Note(s)), cite(q.slugs)))
+			continue
+		}
+		open = append(open, fmt.Sprintf("- %s — %s\n", quote(q.text), cite(q.slugs))+disputeLine(st, session.KindQuestion, q.text))
 	}
 	l.Questions = len(open)
+	l.Settled += len(answered)
 	b.WriteString("## Open questions\n\n")
 	b.WriteString("_As asked. A later checkpoint that settled one without saying so leaves it listed._\n\n")
-	section(&b, open)
+	section(&b, append(open, answered...))
 
 	return strings.TrimRight(b.String(), "\n") + "\n", l
 }
 
+// disputeLine is the line under an entry two sessions disagree about.
+func disputeLine(st session.Standings, kind session.EntryKind, text string) string {
+	if n := st.Note(st.Of(session.RefOf(kind, text))); n != "" {
+		return "  - ⚠ " + quote(n) + "\n"
+	}
+	return ""
+}
+
 // decisionLines is one folder's decisions as ledger lines, standing and
 // struck, skipping and then marking those already listed.
-func decisionLines(hist []session.Checkpoint, cite func([]string) string, listed map[string]bool) (standing, struck []string) {
-	_, order, byKey := heldIn(hist)
+func decisionLines(hist []session.Checkpoint, st session.Standings, cite func([]string) string, listed map[string]bool) (standing, struck []string) {
+	_, order, byKey := heldIn(hist, st)
 	winOrder, winKey, older := inWindow(hist, order, byKey)
 	winBy, oldBy := supersessions(winOrder, winKey), supersessions(older, byKey)
 	for _, k := range order {
@@ -278,11 +306,15 @@ func decisionLines(hist []session.Checkpoint, cite func([]string) string, listed
 		}
 		listed[k] = true
 		h, by := byKey[k], winBy[k]
+		if s := st.Of(session.RefOf(session.KindDecision, h.text)); s.Retired() {
+			struck = append(struck, fmt.Sprintf("- ~~%s~~ — %s — recorded in %s\n", quote(h.text), quote(st.Note(s)), cite(h.slugs)))
+			continue
+		}
 		if winKey[k] == nil {
 			by = oldBy[k]
 		}
 		if by == nil {
-			standing = append(standing, fmt.Sprintf("- %s — %s\n", quote(h.text), cite(h.slugs)))
+			standing = append(standing, fmt.Sprintf("- %s — %s\n", quote(h.text), cite(h.slugs))+disputeLine(st, session.KindDecision, h.text))
 			continue
 		}
 		// The replacement is cited where it took the question up again, as
@@ -333,6 +365,11 @@ func inWindow(hist []session.Checkpoint, order []string, byKey map[string]*held)
 		w.in = make(map[string]bool, n)
 		for _, sl := range w.slugs {
 			w.in[sl] = true
+		}
+		for _, sl := range h.confirmed {
+			if win[sl] {
+				w.in[sl] = true
+			}
 		}
 		w.first = w.when[n-1]
 		winKey[k] = &w

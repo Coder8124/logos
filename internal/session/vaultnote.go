@@ -132,6 +132,7 @@ func (c Checkpoint) Markdown(follows string) string {
 	bullets(&b, secVerified, c.Verified)
 	bullets(&b, secUnseen, c.Unseen)
 	bullets(&b, secBlockers, c.Blockers)
+	bullets(&b, secUpdates, c.Updates)
 	bullets(&b, secCommands, c.Commands)
 	bullets(&b, secQuestions, c.Questions)
 	bullets(&b, secFiles, c.Files)
@@ -157,6 +158,7 @@ const (
 	secVerified  = "Verified"
 	secUnseen    = "Verified, but not in the activity log"
 	secBlockers  = "Blockers"
+	secUpdates   = "Updates"
 	secCommands  = "Commands run"
 	secQuestions = "Open questions"
 	secFiles     = "Files"
@@ -337,6 +339,8 @@ func ParseCheckpoint(raw string) Checkpoint {
 			c.Unseen = parseBullets(text)
 		case secBlockers:
 			c.Blockers = parseBullets(text)
+		case secUpdates:
+			c.Updates = parseBullets(text)
 		case secCommands:
 			c.Commands = parseBullets(text)
 		case secQuestions:

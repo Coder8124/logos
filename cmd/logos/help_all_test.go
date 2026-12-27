@@ -28,6 +28,7 @@ func TestHelpAllNamesEveryFlagTheParsersAccept(t *testing.T) {
 		{"checkpoint", "--blocker"},
 		{"checkpoint", "--ran"},
 		{"checkpoint", "--question"},
+		{"checkpoint", "--update"},
 		{"checkpoint", "--file"},
 		// ingest --path is worse than undocumented: ingest's own error message
 		// tells the user "--path needs --harness", naming a flag help never did.
