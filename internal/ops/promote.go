@@ -28,7 +28,7 @@ const checkpointsRef = "checkpoints:"
 // Promotion is what one PromoteDecisions pass did.
 type Promotion struct {
 	Proposed   int // decisions put in the review queue as project memory
-	Superseded int // promoted decisions a later accepted one reversed
+	Superseded int // promoted decisions replaced by the accepted one a session named
 	Closed     int // promoted decisions closed since, left out of recall
 }
 
@@ -56,8 +56,8 @@ type held struct {
 }
 
 // PromoteDecisions turns the decisions that hold on a project into proposed
-// project memory, and supersedes a promoted one that a later promoted one
-// reversed.
+// project memory, and supersedes a promoted one that a session replaced with
+// another promoted one.
 //
 // A decision lived only in checkpoints, and resume reads a handful of those:
 // the project's settled questions fell out of every pack as soon as enough
@@ -114,7 +114,7 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 	for _, c := range hist {
 		at[c.Slug] = c.TS
 	}
-	per, _, byKey := heldIn(hist, st)
+	per, _, _ := heldIn(hist, st)
 
 	var failed []error
 	propose := func(s *session.Standing) {
@@ -182,7 +182,7 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 		}
 		done.Closed++
 	}
-	n, err := supersedeReversed(db, standing, byKey, st, accepted)
+	n, err := supersedeReplaced(db, standing, st, accepted)
 	done.Superseded = n
 	return done, errors.Join(append(failed, err)...)
 }
@@ -205,8 +205,7 @@ func promotedMemories(db *sql.DB, project string) ([]memory.Memory, error) {
 
 // heldIn groups a history's decisions by key: each checkpoint's decisions, the
 // keys in the order they were first met newest first, and each key's held.
-// Shared with the ledger, so what it strikes through as reversed and what this
-// pass supersedes are one reading of the same checkpoints.
+// Shared with the ledger, so both read the same checkpoints the same way.
 func heldIn(hist []session.Checkpoint, st session.Standings) (per [][]decided, order []string, byKey map[string]*held) {
 	per = make([][]decided, len(hist))
 	byKey = map[string]*held{}
@@ -269,8 +268,8 @@ func replaces(old, r *held) bool { return takenUp(old, r) >= 0 }
 // Timestamps alone cannot tell a reinstatement from two conversations running
 // side by side — A at t1..t5 in one, B at t3 in another has the same shape as
 // Redis t1, Postgres t2, Redis t3 — and reading the parallel case as a
-// reversal had promotion Correct one standing decision into the other. So
-// the last two need the host's conversation id; a checkpoint whose host named
+// reversal marks one standing decision as replaced by the other. So the
+// last two need the host's conversation id; a checkpoint whose host named
 // none is only ever a take-up by the first.
 func takenUp(old, r *held) int {
 	if r.last <= old.last || textmatch.Overlap(old.subject, r.subject) < textmatch.Related {
@@ -422,68 +421,43 @@ func reversedAfter(hist []session.Checkpoint, per [][]decided, h *held) bool {
 	return false
 }
 
-// supersedeReversed replaces a promoted decision with a later promoted one on
-// the same question that the checkpoints took up again after they last
-// recorded the first (replaces). Both have to be standing memory, so the
-// reversal went through review like the decision it replaces. And "took up"
-// is what tells a reversal from a neighbour or a parallel conversation: two
-// decisions agents copy forward together, or two sittings each carrying their
-// own, are both standing, and neither replaces the other.
+// supersedeReplaced replaces a promoted decision with the promoted one a
+// session named in its place (Standings.Successor). Both have to be standing
+// memory, so the replacement went through review like the decision it replaces,
+// and one the user accepted gives way only to another the user accepted, never
+// to one the review switch let in.
 //
-// A replacement an agent named outright (Standings.Successor) needs none of
-// that inference. Either way, one the user accepted gives way only to another
-// the user accepted, never to one the review switch let in.
+// Only ever by name. This used to go by similar wording as well, and took
+// decisions the user had accepted out of recall because a later one on a
+// neighbouring question was worded like them. Wording is the ledger's note
+// that a decision may have been replaced, which somebody can answer.
 //
-// Through Correct, which folds the old memory into the reversal with its uid
-// named, never edited in place: what the project used to hold stays on record
-// as what it used to hold.
-func supersedeReversed(db *sql.DB, mems []memory.Memory, byKey map[string]*held, st session.Standings, accepted map[string]bool) (int, error) {
-	type promoted struct {
-		m   memory.Memory
-		key string
-		h   *held // nil when no recent checkpoint records it
-	}
-	var ps []promoted
-	for _, m := range mems {
-		k := session.DecisionKey(m.Text)
-		ps = append(ps, promoted{m, k, byKey[k]})
-	}
+// Through Correct, which folds the old memory into its replacement with its
+// uid named, never edited in place: what the project used to hold stays on
+// record as what it used to hold.
+func supersedeReplaced(db *sql.DB, mems []memory.Memory, st session.Standings, accepted map[string]bool) (int, error) {
 	var n int
 	var failed []error
 	gone := map[int64]bool{}
-	for _, old := range ps {
-		was := st.Of(session.EntryRef{Kind: session.KindDecision, Key: old.key})
+	for _, old := range mems {
+		was := st.Of(session.RefOf(session.KindDecision, old.Text))
 		next := st.Successor(was)
-		var by *promoted
-		for i, r := range ps {
-			if r.m.ID == old.m.ID || gone[r.m.ID] || (accepted[old.key] && !accepted[r.key]) {
-				continue
-			}
-			if next != nil && next.Ref.Key == r.key {
-				by = &ps[i]
-				break
-			}
-			// Asked about this one in `logos review --old`, the user kept it.
-			if was != nil && was.Kept {
-				continue
-			}
-			if old.h == nil || r.h == nil || !replaces(old.h, r.h) {
-				continue
-			}
-			if by == nil || saidLater(r.h, by.h) {
-				by = &ps[i]
-			}
-		}
-		if by == nil {
+		if next == nil || (accepted[was.Ref.Key] && !accepted[next.Ref.Key]) {
 			continue
 		}
-		c, err := memory.Correct(db, nil, "", old.m.ID, &memory.Memory{Text: by.m.Text, Source: memory.SourceCheckpoints})
+		i := slices.IndexFunc(mems, func(m memory.Memory) bool {
+			return m.ID != old.ID && !gone[m.ID] && session.DecisionKey(m.Text) == next.Ref.Key
+		})
+		if i < 0 {
+			continue
+		}
+		c, err := memory.Correct(db, nil, "", old.ID, &memory.Memory{Text: mems[i].Text, Source: memory.SourceCheckpoints})
 		if err != nil {
-			failed = append(failed, fmt.Errorf("could not supersede memory #%d: %w", old.m.ID, err))
+			failed = append(failed, fmt.Errorf("could not supersede memory #%d: %w", old.ID, err))
 			continue
 		}
 		if c.ID != 0 {
-			gone[old.m.ID] = true
+			gone[old.ID] = true
 			n++
 		}
 	}
@@ -499,7 +473,7 @@ func PromotionReceipt(p Promotion) string {
 			p.Proposed, plural(p.Proposed, "decision", "decisions")))
 	}
 	if p.Superseded > 0 {
-		said = append(said, fmt.Sprintf("%d promoted %s superseded by a later one that reversed it",
+		said = append(said, fmt.Sprintf("%d promoted %s superseded by the one a session replaced it with",
 			p.Superseded, plural(p.Superseded, "decision", "decisions")))
 	}
 	if p.Closed > 0 {

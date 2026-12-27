@@ -198,10 +198,10 @@ func onlyAccepted(t *testing.T, db *sql.DB) memory.Memory {
 
 const jwtReversal = "Sessions move to JWTs; signed cookies are dropped because revocation is handled by a denylist"
 
-// A reversal goes through review like any decision; only once it is standing
-// memory does it replace the one it reversed, by Correct, which keeps the old
-// memory on record and names it in the new one's supersedes.
-func TestAPromotedDecisionIsSupersededOnlyOnceItsReversalHasHeldAndBeenAccepted(t *testing.T) {
+// Wording alone never takes a memory the user accepted out of recall: a later
+// decision worded like it is as often a neighbour as a reversal, and only a
+// session naming the old one says which.
+func TestAnAcceptedDecisionIsNotReplacedByALaterOneOnlyWordedLikeIt(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision}, []string{cookieDecision})
 	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
@@ -210,37 +210,37 @@ func TestAPromotedDecisionIsSupersededOnlyOnceItsReversalHasHeldAndBeenAccepted(
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
-	old := onlyAccepted(t, db)
-
-	later := time.Now().Add(-30 * time.Minute)
-	checkpointsFrom(t, db, vault, later, []string{jwtReversal})
-	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Superseded != 0 || got.Proposed != 0 {
-		t.Fatalf("one reversing checkpoint did %+v (%v), want nothing yet", got, err)
-	}
-	checkpointsFrom(t, db, vault, later.Add(5*time.Minute), []string{jwtReversal}, []string{jwtReversal})
-	got, err := PromoteDecisions(db, vault, "kestrel")
-	if err != nil || got.Proposed != 1 || got.Superseded != 0 {
-		t.Fatalf("a reversal that held did %+v (%v), want it proposed and nothing superseded", got, err)
+	checkpointsFrom(t, db, vault, time.Now().Add(-30*time.Minute), []string{jwtReversal}, []string{jwtReversal}, []string{jwtReversal})
+	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Proposed != 1 {
+		t.Fatalf("a later decision that held did %+v (%v), want it proposed", got, err)
 	}
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err = PromoteDecisions(db, vault, "kestrel")
-	if err != nil || got.Superseded != 1 {
-		t.Fatalf("superseded %d (%v), want the reversed decision", got.Superseded, err)
+	got, err := PromoteDecisions(db, vault, "kestrel")
+	if err != nil || got.Superseded != 0 {
+		t.Fatalf("superseded %d (%v) by similar wording, want both standing", got.Superseded, err)
 	}
-	now := onlyAccepted(t, db)
-	var link string
-	if err := db.QueryRow("SELECT supersedes FROM memories WHERE id = ?", now.ID).Scan(&link); err != nil {
+	if standing := standingDecisions(t, db); len(standing) != 2 {
+		t.Errorf("standing are %q, want both decisions", standing)
+	}
+}
+
+// standingDecisions is the accepted project memory that came from checkpoints.
+func standingDecisions(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	mems, err := memory.AllInProject(db, "kestrel")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(now.Text, "Sessions move to JWTs") || link != old.Uid {
-		t.Errorf("standing is %q superseding %q, want the reversal superseding %q", now.Text, link, old.Uid)
+	var out []string
+	for _, m := range mems {
+		if m.Source == memory.SourceCheckpoints && !m.Quarantined {
+			out = append(out, m.Text)
+		}
 	}
-	if got, _ := PromoteDecisions(db, vault, "kestrel"); got.Superseded != 0 {
-		t.Errorf("a second pass superseded %d more", got.Superseded)
-	}
+	return out
 }
 
 // Two decisions on one subject that agents copy forward together are both
@@ -268,43 +268,43 @@ func TestTwoRelatedDecisionsRecordedTogetherDoNotSupersedeEachOther(t *testing.T
 	}
 }
 
-// A promoted decision reversed and then reinstated: both are standing memory,
-// and the one the checkpoints said last replaces the other.
-func TestAReinstatedDecisionSupersedesTheReversalThatReplacedIt(t *testing.T) {
+// A decision replaced and then put back by name before the pass that carries
+// out the first replacement.
+func TestAReinstatedDecisionSupersedesTheOneThatReplacedIt(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	start := time.Now().Add(-2 * time.Hour)
+	promote := func() {
+		t.Helper()
+		if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
 		sittingAt(t, db, vault, start, conv, m, cookieDecision)
 	}
-	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
-		t.Fatal(err)
-	}
+	promote()
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
-	for m, conv := range []string{"conv-2", "conv-2b", "conv-2c"} {
-		sittingAt(t, db, vault, start, conv, 30+m, jwtReversal)
-	}
-	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
-		t.Fatal(err)
-	}
+	saying(t, db, vault, "conv-2", start.Add(30*time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
+	promote()
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []int{60, 61, 62} {
-		sittingAt(t, db, vault, start, "conv-3", m, cookieDecision)
-	}
-	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
-		t.Fatal(err)
-	}
-	mems, err := memory.AllInProject(db, "kestrel")
+	saying(t, db, vault, "conv-3", start.Add(time.Hour), "replace "+idOf(t, db, vault, jwtReversal)+": "+cookieDecision)
+	promote()
+	pend, err := memory.Pending(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range mems {
-		if m.Source == memory.SourceCheckpoints && !m.Quarantined && strings.Contains(m.Text, "Sessions move to JWTs") {
-			t.Errorf("the reversal still stands after the decision it replaced was reinstated: %q", m.Text)
+	for _, m := range pend {
+		if err := memory.Accept(db, m.ID); err != nil {
+			t.Fatal(err)
 		}
+	}
+	promote()
+	if s := standingDecisions(t, db); len(s) != 1 || !strings.Contains(s[0], cookieDecision) {
+		t.Errorf("standing are %q, want only the reinstated decision", s)
 	}
 }
 
@@ -465,6 +465,7 @@ func TestReplacingADecisionTheUserAcceptedIsProposedAndTakesEffectOnlyOnTheirYes
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
+	old := onlyAccepted(t, db)
 	saying(t, db, vault, "conv-9", time.Now().Add(-time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
 	got, err := PromoteDecisions(db, vault, "kestrel")
 	if err != nil || got.Proposed != 1 || got.Superseded != 0 {
@@ -488,8 +489,16 @@ func TestReplacingADecisionTheUserAcceptedIsProposedAndTakesEffectOnlyOnTheirYes
 	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Superseded != 1 {
 		t.Fatalf("superseded %d (%v) once the user agreed, want the old decision", got.Superseded, err)
 	}
-	if m := onlyAccepted(t, db); !strings.Contains(m.Text, "move to JWTs") {
-		t.Errorf("standing is %q, want the replacement", m.Text)
+	m := onlyAccepted(t, db)
+	var link string
+	if err := db.QueryRow("SELECT supersedes FROM memories WHERE id = ?", m.ID).Scan(&link); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.Text, "move to JWTs") || link != old.Uid {
+		t.Errorf("standing is %q superseding %q, want the replacement superseding %q", m.Text, link, old.Uid)
+	}
+	if got, _ := PromoteDecisions(db, vault, "kestrel"); got.Superseded != 0 {
+		t.Errorf("a second pass superseded %d more", got.Superseded)
 	}
 }
 

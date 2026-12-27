@@ -184,8 +184,6 @@ type Standing struct {
 	// user last passed over it in `logos review --old`.
 	Last    int64
 	Skipped int64
-	// Kept is that the user kept it there: no wording, however alike, replaces it.
-	Kept bool
 	// Suggested is "keep" or "close" when an agent suggested that to the user
 	// and they have not answered since; SuggestedBy and SuggestedWhy go with it.
 	Suggested    string
