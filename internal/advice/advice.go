@@ -38,15 +38,20 @@ var MCP = Fields{
 }
 
 // Checkpoint returns the receipt's sentences for c, in the order an agent
-// should act on them. dropped is how many placeholder failed entries the
-// caller removed before committing; earlier is the project's history as it
-// stood before this checkpoint, which the intent check reads.
+// should act on them. repaired is how many list lines Repair put right, and
+// dropped how many placeholder failed entries the caller removed, both before
+// committing; earlier is the project's history as it stood before this
+// checkpoint, which the intent check reads.
 //
 // Every sentence after the first is "recorded as given": a checkpoint is
 // written when context is running out, so nothing here refuses one — it says
 // the doubt out loud instead.
-func Checkpoint(c session.Checkpoint, earlier []session.Checkpoint, dropped int, f Fields) []string {
+func Checkpoint(c session.Checkpoint, earlier []session.Checkpoint, repaired, dropped int, f Fields) []string {
 	var out []string
+	if repaired > 0 {
+		out = append(out, fmt.Sprintf("Cleaned %s that arrived with tool-call tags in them; check the lists read as you meant.",
+			count(repaired, [2]string{"list line", "list lines"})))
+	}
 	if dropped > 0 {
 		// Said out loud so the agent knows its "none" was not kept as a dead end.
 		out = append(out, fmt.Sprintf("Dropped %s from %s; leave it empty when nothing was ruled out.",

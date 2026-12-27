@@ -25,6 +25,10 @@ import (
 // exactly what gets lost when a session ends. A checkpoint without it saves the
 // next agent a paragraph of reading and costs it an afternoon of rediscovery.
 type Checkpoint struct {
+	// Repaired is how many list lines ReadCheckpoint put right. Never saved:
+	// it is about this reading of the file, not about the work.
+	Repaired int `json:"-"`
+
 	Session string `json:"session,omitempty"`
 	// HostSession is the id the *host* uses for this conversation — Claude
 	// Code's hook session_id, or a transcript reader's own s.ID — never
@@ -631,7 +635,7 @@ func History(vaultDir, project string, n int) ([]Checkpoint, error) {
 		if err != nil {
 			continue // a checkpoint we cannot read must not hide the ones we can
 		}
-		c := ParseCheckpoint(string(raw))
+		c := ReadCheckpoint(string(raw))
 		if c.Empty() {
 			continue
 		}

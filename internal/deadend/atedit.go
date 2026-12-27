@@ -169,6 +169,11 @@ func refresh(db *sql.DB, vaultDir, scope string) error {
 	return apply(db, dir, scope, onDisk, known)
 }
 
+// readAs is part of every stamp and names how a checkpoint is read into rows.
+// Change it when that changes: the files have not, so their old rows would
+// otherwise stay until somebody happened to edit them.
+const readAs = "2:"
+
 // stamps is each checkpoint file in dir with its size and mtime, keyed by its
 // path relative to dir — session.CheckpointEntries, not a bare ReadDir, so a
 // checkpoint sitting inside a conversation folder under session.ConvosDir is
@@ -188,7 +193,7 @@ func stamps(dir string) (map[string]string, error) {
 		if err != nil {
 			continue // gone between the listing and the stat; the next refresh agrees
 		}
-		onDisk[en.Rel] = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+		onDisk[en.Rel] = fmt.Sprintf(readAs+"%d:%d", info.Size(), info.ModTime().UnixNano())
 	}
 	return onDisk, nil
 }
@@ -255,10 +260,10 @@ func apply(db *sql.DB, dir, scope string, onDisk, known map[string]string) error
 		if err != nil {
 			continue // unreadable now; no row, so the next refresh tries again
 		}
-		c := session.ParseCheckpoint(string(raw))
+		c := session.ReadCheckpoint(string(raw))
 		named := 0
 		for _, f := range c.Failed {
-			if session.IsPlaceholder(f) {
+			if !session.IsDeadEnd(f) {
 				continue
 			}
 			flat := textmatch.Flatten(f)

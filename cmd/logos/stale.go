@@ -77,7 +77,7 @@ func gatherStale(vaultDir string, db *sql.DB, project, scope, dir string) ([]sta
 	for _, c := range history {
 		for _, f := range c.Failed {
 			k := session.ReviewKey(f)
-			if seen[k] || session.IsPlaceholder(f) {
+			if seen[k] || !session.IsDeadEnd(f) {
 				continue
 			}
 			seen[k] = true

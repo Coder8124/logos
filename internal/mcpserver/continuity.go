@@ -513,6 +513,8 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 		// invented, per invariant 6: a guessed id is worse than none.
 		HostSession: s.hostSession(proj),
 	}
+	// Before the placeholders go: a leaked tag can hide one, and move one.
+	repaired := c.Repair()
 	var dropped int
 	c.Failed, dropped = session.DropPlaceholders(c.Failed)
 	// Read before the commit, so the history is what came before this checkpoint.
@@ -550,7 +552,7 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 	if stranded != "" {
 		msg += " " + session.SplitNotice(named, stranded)
 	}
-	for _, said := range advice.Checkpoint(*c, earlier, dropped, advice.MCP) {
+	for _, said := range advice.Checkpoint(*c, earlier, repaired, dropped, advice.MCP) {
 		msg += " " + said
 	}
 	said, asked := advice.Claims(*c, claimed, advice.MCP)

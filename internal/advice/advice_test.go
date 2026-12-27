@@ -18,8 +18,8 @@ func TestBothFrontEndsGiveTheSameNudgesInTheirOwnSpelling(t *testing.T) {
 		Decisions: []string{"use sqlite", "use extruded frames"},
 		Failed:    []string{"brain binary not on PATH"},
 	}
-	cli := Checkpoint(c, nil, 1, CLI)
-	mcp := Checkpoint(c, nil, 1, MCP)
+	cli := Checkpoint(c, nil, 0, 1, CLI)
+	mcp := Checkpoint(c, nil, 0, 1, MCP)
 	if len(cli) != 5 || len(mcp) != len(cli) {
 		t.Fatalf("got %d CLI and %d MCP sentences, want 5 each:\n%s\n---\n%s",
 			len(cli), len(mcp), strings.Join(cli, "\n"), strings.Join(mcp, "\n"))
@@ -50,7 +50,7 @@ func TestAPlainCheckpointGetsNoAdvice(t *testing.T) {
 		Decisions: []string{"use sqlite, because the vault stays on this machine"},
 		Failed:    []string{"retrying hid the race"},
 	}
-	if got := Checkpoint(c, nil, 0, MCP); len(got) != 0 {
+	if got := Checkpoint(c, nil, 0, 0, MCP); len(got) != 0 {
 		t.Errorf("a checkpoint with nothing to doubt got advice:\n%s", strings.Join(got, "\n"))
 	}
 }

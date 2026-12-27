@@ -1,7 +1,9 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -213,7 +215,7 @@ func argInt(args map[string]any, k string, def int) int {
 	return def
 }
 
-// argList accepts either a JSON array or a newline/semicolon separated string.
+// argList accepts either a JSON array or a list written out as a string.
 // Hosts vary in how reliably their models emit arrays for list-shaped
 // arguments, and rejecting a checkpoint because the decisions arrived as a
 // string would lose the work it was recording.
@@ -229,11 +231,82 @@ func argList(args map[string]any, k string) []string {
 	case []string:
 		out = v
 	case string:
-		for _, line := range strings.FieldsFunc(v, func(r rune) bool { return r == '\n' || r == ';' }) {
-			line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*+ "))
-			if line != "" {
-				out = append(out, line)
+		out = listText(k, v)
+	}
+	return out
+}
+
+var (
+	// taggedItem is one item of a list written as markup, at the start of a
+	// line: one in the middle of a sentence is somebody writing about markup.
+	taggedItem = regexp.MustCompile(`(?sm)^[ \t]*<item>(.*?)</item>[ \t]*`)
+	bullet     = regexp.MustCompile(`^[-*+•]\s+`)
+	numbered   = regexp.MustCompile(`^\d{1,3}[.)]\s+`)
+	// nextRecord is where a second structured ruled-out record starts on the
+	// same line as the first.
+	nextRecord = regexp.MustCompile(`;\s*route:`)
+)
+
+// listText reads a list an agent sent as one string: a JSON array, items in
+// <item> tags, bullets, or a line each.
+//
+// It used to cut at every semicolon as well, and prose is full of them: "keep
+// SQLite; Postgres needs a server" was saved as two decisions, and the second
+// half was searched and promoted as one somebody had made. Only file names are
+// still cut there. For the same reason a bullet's marker is a marker only with
+// a space after it, or "--no-verify" lost its dashes.
+func listText(k, v string) []string {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, "[") {
+		var items []string
+		if json.Unmarshal([]byte(v), &items) == nil {
+			return nonEmpty(items)
+		}
+	}
+	v = strings.ReplaceAll(v, "</item><item>", "</item>\n<item>")
+	v = taggedItem.ReplaceAllStringFunc(v, func(it string) string {
+		return strings.Join(strings.Fields(taggedItem.FindStringSubmatch(it)[1]), " ") + "\n"
+	})
+
+	var out []string
+	marked := false // the list has bullets, so a line without one continues the last
+	for _, line := range strings.Split(v, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		starts := bullet.MatchString(line) || numbered.MatchString(line)
+		// A line opening with a tag is never a continuation: it may be a host's
+		// markup for the next list, which session.Repair has to see on its own.
+		if marked && !starts && !strings.HasPrefix(line, "<") {
+			out[len(out)-1] += " " + line
+			continue
+		}
+		marked = marked || starts
+		out = append(out, bullet.ReplaceAllString(line, ""))
+	}
+	switch k {
+	case "files":
+		return nonEmpty(strings.Split(strings.Join(out, ";"), ";"))
+	case "failed":
+		var records []string
+		for _, line := range out {
+			for at := nextRecord.FindStringIndex(line); at != nil; at = nextRecord.FindStringIndex(line) {
+				records = append(records, line[:at[0]])
+				line = strings.TrimSpace(line[at[0]+1:])
 			}
+			records = append(records, line)
+		}
+		out = records
+	}
+	return nonEmpty(out)
+}
+
+func nonEmpty(items []string) []string {
+	var out []string
+	for _, it := range items {
+		if it = strings.TrimSpace(it); it != "" {
+			out = append(out, it)
 		}
 	}
 	return out

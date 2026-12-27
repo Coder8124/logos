@@ -79,7 +79,7 @@ func Conversations(vaultDir, projectName string) ([]Conversation, error) {
 			if err != nil {
 				continue
 			}
-			c := ParseCheckpoint(string(raw))
+			c := ReadCheckpoint(string(raw))
 			if c.Empty() {
 				continue // torn write: History skips it, so must this
 			}
