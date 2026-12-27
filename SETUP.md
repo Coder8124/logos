@@ -451,10 +451,14 @@ Sixteen tools in two families, plus `ingest_harvest` and `ingest_distil`:
 whether it created a fact or corroborated one it already had), `recall`,
 `list_memories`, `correct` (replaces a wrong memory and keeps the old one in its
 history), `forget`, `pin_memory`, `exclude_memory`, `memory_diff`,
-`list_projects`.
+`list_projects`. `recall` also searches every decision, dead end, open question
+and problem in the project's checkpoints, one at a time, and says when each was
+recorded and by which checkpoint.
 
 **Continuity** — *where were we.* `context`, `resume`, `note_progress`,
-`checkpoint`, `handoff`, `before_you_try`, `why`.
+`checkpoint`, `handoff`, `before_you_try`, `why`. `context` puts the recorded
+matches for its task first; asked a question they answer, it returns them
+without the last checkpoint, which `resume` still gives.
 
 Claude Code loads tool definitions only when it needs them. A host that sends
 every definition with every request pays for all of them on every turn: about
@@ -666,7 +670,7 @@ logos setup [--vault DIR] [--yes] | --uninstall connect logos to every agent her
 logos note [project] <what you did>             record progress; uncommitted until checkpoint
 logos checkpoint [project] [--handoff who]      commit where you stopped, into the vault
 logos resume [project]                          pick up where the last agent left off
-logos context <task> [--project p] [--budget n] everything bearing on a task, budgeted
+logos context <task> [--project p] [--budget n] everything bearing on a task, or the answer to a question
 logos tried <approach> [--project p]            has this already been ruled out?
 logos why <file>                                what was being decided when it was touched
 logos search <q> | search --answer <q>          query what it knows, or answer from it

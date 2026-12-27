@@ -798,6 +798,7 @@ func (s *Session) dispatch(name string, args map[string]any) (string, error) {
 			Dir:      s.repoDir(hint),
 			Budget:   argInt(args, "budget", 0),
 			Since:    contextpack.Since(argStr(args, "since")),
+			Entries:  true,
 		})
 		// A host that started the server in / or the home folder and never said
 		// which folder is open leaves no project in scope, and the pack alone

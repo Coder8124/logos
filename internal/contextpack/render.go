@@ -44,9 +44,18 @@ func (p *Pack) Render() string {
 	// 2. Spend, smallest and most fixed first, so the elastic section inherits
 	//    everything the others did not need.
 	sp := newSpender(p.Budget.Limit)
-	checkpoint := p.spendCheckpoint(sp)
-	keptWorking := sp.take(secWorking, working)
-	keptProj := sp.take(secProject, proj)
+	keptEntries := p.spendEntries(sp)
+	var checkpoint string
+	var keptWorking, keptProj []string
+	if p.AnswerOnly {
+		// Not skipped, which would hand their share on: a question would then
+		// come back as long as a resume, padded with more notes.
+		working, proj = nil, nil
+	} else {
+		checkpoint = p.spendCheckpoint(sp)
+		keptWorking = sp.take(secWorking, working)
+		keptProj = sp.take(secProject, proj)
+	}
 	keptMems := p.spendMemories(sp)
 	keptLoops := sp.take(secLoops, loops)
 	// Notes are gathered last because excerpting needs the room they are
@@ -64,7 +73,8 @@ func (p *Pack) Render() string {
 	p.renderOtherRepo(&b)
 	p.renderUnread(&b)
 	p.renderStranded(&b)
-	if line := p.costLine(); line != "" {
+	p.renderEntries(&b, keptEntries)
+	if line := p.costLine(); line != "" && !p.AnswerOnly {
 		fmt.Fprintf(&b, "\n_%s_\n", line)
 	}
 	p.renderCheckpoint(&b, checkpoint)
@@ -115,6 +125,8 @@ func (p *Pack) renderHeader(b *strings.Builder) {
 		// a name with a newline in it would be a line it did not.
 		fmt.Fprintf(b, "\nProject **%s** — last active %s.\n",
 			oneLine(p.Project.Name), project.Age(p.Project.LastActive))
+	case p.AnswerOnly:
+		fmt.Fprintf(b, "\nProject **%s**.\n", oneLine(p.scope()))
 	case p.Checkpoint != nil:
 		// No project note, but there is a record of work. Saying "no project
 		// matched" here would tell the agent to disregard the very thing it is
@@ -158,10 +170,13 @@ func (p *Pack) renderWindow(b *strings.Builder) {
 		return
 	}
 	outside := ""
-	if p.CheckpointOutside {
+	if p.CheckpointOutside && !p.AnswerOnly {
 		outside = " The checkpoint below is from outside it."
 	}
 	switch {
+	case p.WindowEmpty && p.EntriesInWindow:
+		fmt.Fprintf(b, "\n_The recorded matches below are from %s. Nothing else is, so the rest is unfiltered.%s_\n",
+			p.Window, p.revivedNote())
 	case p.WindowEmpty:
 		fmt.Fprintf(b, "\n_Nothing recorded in %s, so this is unfiltered.%s_\n",
 			p.Window, p.revivedNote())
@@ -192,7 +207,9 @@ func (p *Pack) revivedNote() string {
 		return fmt.Sprintf(" Older checkpoints could not be checked against this task: %s.", inline(p.ReviveErr.Error()))
 	}
 	n := len(p.Revived)
-	if p.ReviveConsidered == 0 {
+	// Those are printed with the checkpoint, so without it there is nothing
+	// for the note to be about; the entries search read the same dead ends.
+	if p.ReviveConsidered == 0 || p.AnswerOnly {
 		return ""
 	}
 	how := ""
@@ -225,6 +242,11 @@ func (p *Pack) renderOtherRepo(b *strings.Builder) {
 // Without it an older checkpoint is presented as where work left off.
 func (p *Pack) renderUnread(b *strings.Builder) {
 	if n := len(p.Unread); n > 0 {
+		if p.AnswerOnly {
+			fmt.Fprintf(b, "\n_%d checkpoint %s could not be read — empty, or cut off partway through a save — so nothing in %s was searched. Open or delete: %s_\n",
+				n, plural(n, "file", "files"), plural(n, "it", "them"), inline(strings.Join(p.Unread, ", ")))
+			return
+		}
 		fmt.Fprintf(b, "\n_%d newer checkpoint %s could not be read — empty, or cut off partway through a save — so the one below is the latest readable, not the latest written. Open or delete: %s_\n",
 			n, plural(n, "file", "files"), inline(strings.Join(p.Unread, ", ")))
 	}
@@ -1204,7 +1226,7 @@ func (p *Pack) renderConflicts(b *strings.Builder) {
 // being wrong is a wasted section, and here it is a fabricated answer. So this
 // fires on weak retrieval rather than on empty retrieval.
 func (p *Pack) renderGaps(b *strings.Builder, working, proj, notes, mems []string) {
-	if p.Checkpoint != nil || len(working) > 0 || len(proj) > 0 {
+	if p.Checkpoint != nil || len(working) > 0 || len(proj) > 0 || len(p.Entries) > 0 {
 		return // there is real work here; the question is not unanswered
 	}
 	if len(notes) > 0 {

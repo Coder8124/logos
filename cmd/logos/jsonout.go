@@ -10,6 +10,7 @@ import (
 
 	"github.com/Coder8124/logos/internal/contextpack"
 	"github.com/Coder8124/logos/internal/deadend"
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/ops"
 	"github.com/Coder8124/logos/internal/session"
 )
@@ -53,21 +54,27 @@ func printJSON(v any) error {
 type recallJSON struct {
 	Query    string         `json:"query"`
 	Memories []ops.Recalled `json:"memories"`
-	Outcome  ops.Block      `json:"outcome"`
+	// Entries are the decisions, dead ends, questions and problems from the
+	// checkpoints that match.
+	Entries []entries.Entry `json:"entries"`
+	Outcome ops.Block       `json:"outcome"`
 }
 
 func printRecallJSON(query string, r ops.RecallResult, notes ...string) error {
-	out := recallJSON{Query: query, Memories: r.Memories}
+	out := recallJSON{Query: query, Memories: r.Memories, Entries: r.Entries}
 	if out.Memories == nil {
 		out.Memories = []ops.Recalled{}
+	}
+	if out.Entries == nil {
+		out.Entries = []entries.Entry{}
 	}
 	if r.Project == "" {
 		out.Outcome.Searched = []ops.Searched{{AllProjects: true}}
 	} else {
 		out.Outcome.Searched = []ops.Searched{{Project: r.Project}}
 	}
-	out.Outcome.Returned = len(r.Memories)
-	out.Outcome.Notes = notes
+	out.Outcome.Returned = len(r.Memories) + len(r.Entries)
+	out.Outcome.Notes = append(notes, r.Notes...)
 	out.Outcome.Absorb(r.Outcome)
 	out.Outcome.Settle()
 	return printJSON(out)
@@ -82,6 +89,7 @@ type packJSON struct {
 	Task       string              `json:"task"`
 	Project    string              `json:"project,omitempty"`
 	Checkpoint *session.Checkpoint `json:"checkpoint,omitempty"`
+	Entries    []entries.Entry     `json:"entries,omitempty"`
 	Sources    []string            `json:"sources"`
 	Excluded   []string            `json:"excluded"`
 	Budget     contextpack.Budget  `json:"budget"`
@@ -93,7 +101,7 @@ type packJSON struct {
 // spend, and counts the block from the budget's own lines: an item a section
 // kept is returned, one it could not fit is omitted for budget.
 func newPackJSON(pack *contextpack.Pack, hint string, notes []string) packJSON {
-	out := packJSON{Task: pack.Task, Project: hint, Checkpoint: pack.Checkpoint, Pack: pack.Render()}
+	out := packJSON{Task: pack.Task, Project: hint, Checkpoint: pack.Checkpoint, Entries: pack.Entries, Pack: pack.Render()}
 	if pack.Project != nil {
 		out.Project = pack.Project.Name
 	}
@@ -117,6 +125,15 @@ func newPackJSON(pack *contextpack.Pack, hint string, notes []string) packJSON {
 		out.Outcome.Window = ops.NewWindow(pack.Window.From, pack.Window.To, pack.OutOfWindow)
 	}
 	out.Outcome.Notes = notes
+	if pack.EntriesErr != nil {
+		out.Outcome.Notes = append(out.Outcome.Notes, "checkpoints were not searched: "+pack.EntriesErr.Error())
+	}
+	if n := len(pack.EntriesUnread); n > 0 {
+		out.Outcome.Notes = append(out.Outcome.Notes, fmt.Sprintf("%d older checkpoint file(s) could not be read or searched: %s", n, strings.Join(pack.EntriesUnread, ", ")))
+	}
+	if pack.EntriesModelErr != nil {
+		out.Outcome.Notes = append(out.Outcome.Notes, "checkpoints were searched by keyword only: "+pack.EntriesModelErr.Error())
+	}
 	out.Outcome.Settle()
 	return out
 }

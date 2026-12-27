@@ -68,7 +68,7 @@ func recallCmd(args []string) error {
 	r, err := ops.Recall(ix.DB, ops.RecallQuery{
 		Query: query, Limit: flagInt(args, "--limit", 5), Project: project,
 		Embed: embed, Model: model, Shell: "logos",
-		Dir: repoHere(project),
+		Dir: repoHere(project), Vault: vaultPath(),
 	})
 	if err != nil {
 		return err
@@ -77,7 +77,7 @@ func recallCmd(args []string) error {
 	missing := false
 	if project != "" {
 		ifEmpty = fmt.Sprintf("No relevant memories in %s. Pass --all-projects to search every project.", project)
-		if len(r.Memories) == 0 && !ops.ProjectExists(ix.DB, vaultPath(), project) {
+		if r.Empty() && !ops.ProjectExists(ix.DB, vaultPath(), project) {
 			ifEmpty = fmt.Sprintf("No project named %s in this vault.", untrusted.Inline(project))
 			missing = true
 		}

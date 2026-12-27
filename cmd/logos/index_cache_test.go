@@ -53,6 +53,7 @@ var rebuiltTables = map[string]string{
 var cacheOnlyTables = map[string]string{
 	"embeddings":         "vectors of note text, recomputed by the next index that has a model",
 	"ruling_vectors":     "vectors of ruled-out text, recomputed the next time a ruling is matched",
+	"entry_vectors":      "vectors of recorded entries' text, recomputed by the next recall or context that has a model",
 	"notes_fts":          "the full-text index over notes, refilled by Sync from the same files",
 	"meta":               "last_sync, which a rebuild is itself the new value of",
 	"replay_state":       "a read cursor, cache-only on purpose — see internal/replay/state.go",

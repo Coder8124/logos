@@ -54,19 +54,9 @@ func WriteLedger(vaultDir, project, repoDir string) (Ledger, error) {
 	if scope == "" {
 		return Ledger{}, fmt.Errorf("project name %q has no letters or digits to find its checkpoints by", project)
 	}
-	// The project's own checkpoints and those of every linked worktree under
-	// it ("p/wt", as session.Scopes lists them and deadend.Collect reads
-	// them): an agent working in a worktree checkpoints there, and a ledger of
-	// the main folder alone left out every decision and dead end it recorded.
-	names := []string{scope}
-	all, err := session.Scopes(vaultDir)
+	names, err := session.WithWorktrees(vaultDir, project)
 	if err != nil {
 		return Ledger{}, fmt.Errorf("listing %s's worktree checkpoints: %w", scope, err)
-	}
-	for _, s := range all {
-		if strings.HasPrefix(s, scope+"/") {
-			names = append(names, s)
-		}
 	}
 	var scopes []scoped
 	total := 0

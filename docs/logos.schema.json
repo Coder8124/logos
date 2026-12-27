@@ -84,6 +84,11 @@
       "properties": {
         "query": { "type": "string" },
         "memories": { "type": "array", "items": { "type": "object" } },
+        "entries": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Decisions, dead ends, open questions and problems recorded in checkpoints that match the query, best first."
+        },
         "outcome": { "$ref": "#/$defs/outcome" }
       },
       "additionalProperties": false
@@ -96,6 +101,11 @@
         "task": { "type": "string" },
         "project": { "type": "string" },
         "checkpoint": { "type": "object" },
+        "entries": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Decisions, dead ends, open questions and problems recorded in checkpoints that match the task, best first. context only."
+        },
         "sources": { "type": "array", "items": { "type": "string" } },
         "excluded": { "type": "array", "items": { "type": "string" } },
         "budget": {

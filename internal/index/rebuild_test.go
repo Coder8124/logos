@@ -70,8 +70,8 @@ func TestEveryIndexTableNamesWhatRebuildsItFromTheVault(t *testing.T) {
 	// Some tables could be created by SQL the scan does not recognise; what a
 	// database actually holds once every store has created its tables is the
 	// second witness. Open alone is not enough: each store creates its own
-	// tables on first use. (ruling_vectors is created only inside an embedding
-	// check, so for it the source scan is the only witness.)
+	// tables on first use. (ruling_vectors and entry_vectors are created only
+	// inside an embedding check, so for them the source scan is the only witness.)
 	dir := t.TempDir()
 	ix, err := Open(dir)
 	if err != nil {

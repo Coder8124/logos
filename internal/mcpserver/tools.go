@@ -82,7 +82,7 @@ var toolDefs = []map[string]any{
 	{
 		"name":        "recall",
 		"annotations": reads(),
-		"description": "Search the user's memory for a query: this project plus global facts.",
+		"description": "Search memories and every recorded decision, dead end and open question: this project plus global facts.",
 		"inputSchema": obj(map[string]any{
 			"query":        str("what to recall"),
 			"limit":        intSchema("default 5"),
@@ -131,7 +131,7 @@ var toolDefs = []map[string]any{
 	{
 		"name":        "context",
 		"annotations": reads(),
-		"description": "Everything to start a task: last checkpoint, goals, notes, memories, open loops. Call at the start of work." + relay,
+		"description": "Everything to start a task: past decisions and dead ends that match it, last checkpoint, notes, memories. A question gets just its matches." + relay,
 		"inputSchema": obj(map[string]any{
 			"task":    str("what you are about to do, in a sentence"),
 			"project": str("optional: a project, file path or topic"),

@@ -25,6 +25,7 @@ import (
 
 	"github.com/Coder8124/logos/internal/auto"
 	"github.com/Coder8124/logos/internal/deadend"
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/gitstate"
 	"github.com/Coder8124/logos/internal/graph"
 	"github.com/Coder8124/logos/internal/index"
@@ -75,6 +76,11 @@ type Request struct {
 	// gap since the last checkpoint — never to no window at all, so a cold
 	// return still gets the history it needs without being asked.
 	Since Since
+	// Entries asks for the single decisions, dead ends, questions and problems
+	// that bear on Task, ahead of everything else, and lets a plain question be
+	// answered by them without the stopping place. Off for a resume, which asks
+	// for that stopping place and nothing else.
+	Entries bool
 }
 
 // Since names an explicit time window a caller can ask for directly, instead
@@ -242,6 +248,27 @@ type Pack struct {
 	// gets told this rather than mistaking a guess for something asked for.
 	WindowInferred bool `json:"window_inferred,omitempty"`
 
+	// Entries are the recorded lines that bear on the task, best first, from
+	// the project's whole history; see findEntries. EntriesNone says there was
+	// a history and nothing in it matched, EntriesErr that it could not be read,
+	// and EntriesModelErr that only keywords were used though a model was
+	// configured.
+	Entries         []entries.Entry `json:"entries,omitempty"`
+	EntriesNone     bool            `json:"-"`
+	EntriesErr      error           `json:"-"`
+	EntriesModelErr error           `json:"-"`
+	// EntriesUnread names checkpoint files the search could not read and Unread
+	// does not already name.
+	EntriesUnread []string `json:"-"`
+	// EntriesInWindow is set when the entries come from the period the task
+	// named, which can hold some when nothing else in the pack does.
+	EntriesInWindow bool `json:"-"`
+	// AnswerOnly is set when the task is a question the entries answer. The
+	// checkpoint, uncommitted notes and project summary are then left out of
+	// the render, and it says so: they are most of the cost and none of the
+	// answer.
+	AnswerOnly bool `json:"answer_only,omitempty"`
+
 	// Sources lists what actually made it into the render, so the consumer can
 	// cite rather than paraphrase.
 	Sources []string `json:"sources"`
@@ -264,7 +291,7 @@ func (p *Pack) Empty() bool {
 	return p.Checkpoint == nil && p.Project == nil &&
 		len(p.Working) == 0 && len(p.History) == 0 && len(p.Notes) == 0 &&
 		len(p.Preferences) == 0 && len(p.Related) == 0 && len(p.Pinned) == 0 &&
-		len(p.OpenLoops) == 0 && len(p.Superseded) == 0 &&
+		len(p.OpenLoops) == 0 && len(p.Superseded) == 0 && len(p.Entries) == 0 && p.EntriesErr == nil &&
 		// Not empty: a checkpoint was set aside, and a caller that prints
 		// "nothing recorded" instead would hide that two repositories share
 		// this name.
@@ -451,6 +478,7 @@ func Build(ix *index.Index, embed *provider.Provider, embedModel string, req Req
 	memory.MarkDrift(p.Pinned, req.Dir)
 	p.OpenLoops = openLoops(db, p.Project)
 	p.applyWindow(req)
+	p.findEntries(ix, embed, embedModel, req)
 	// One read of the deeper history for both of its uses, filtered to this
 	// repository the way the checkpoint was: another repository under the
 	// same name neither hands over its rulings nor counts as a session that
