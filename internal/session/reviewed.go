@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +15,8 @@ import (
 )
 
 // ReviewedFile records what `logos review --stale` decided about a ruling a
-// checkpoint holds. A checkpoint is never edited — it is the record of what
+// checkpoint holds, and what `logos review --old` was told (Answer).
+// A checkpoint is never edited — it is the record of what
 // the agent said at the time — so a person's later "this no longer holds" or
 // "still true at this commit" cannot be written into it, and it cannot live in
 // the index either: deleting .logos would quietly un-retire every ruling and
@@ -202,7 +204,7 @@ func parseReview(line string) (string, Review, bool) {
 
 // Retire records that a ruling no longer holds.
 func Retire(vaultDir, scope, ruling string) error {
-	return appendReview(vaultDir, scope, "retired", ruling)
+	return appendReview(vaultDir, scope, time.Now(), "retired", ruling)
 }
 
 // Reconfirm records that a ruling still holds at commit.
@@ -210,10 +212,10 @@ func Reconfirm(vaultDir, scope, ruling, commit string) error {
 	if strings.TrimSpace(commit) == "" {
 		return fmt.Errorf("re-confirming needs the commit it holds at")
 	}
-	return appendReview(vaultDir, scope, "reconfirmed at "+commit, ruling)
+	return appendReview(vaultDir, scope, time.Now(), "reconfirmed at "+commit, ruling)
 }
 
-func appendReview(vaultDir, scope, verdict, ruling string) error {
+func appendReview(vaultDir, scope string, at time.Time, verdict, ruling string) error {
 	text := strings.Join(strings.Fields(ruling), " ")
 	if text == "" {
 		return fmt.Errorf("no ruling to review")
@@ -233,10 +235,41 @@ func appendReview(vaultDir, scope, verdict, ruling string) error {
 		return err
 	}
 	if len(old) == 0 {
-		old = []byte("# Rulings reviewed with `logos review --stale` — the last line about a ruling wins\n\n")
+		old = []byte("# Answers given in `logos review --stale` and `logos review --old` — the last line about an entry wins, and deleting a line undoes it\n\n")
 	} else if old[len(old)-1] != '\n' {
 		old = append(old, '\n')
 	}
-	line := fmt.Sprintf("- %s %s: %s\n", time.Now().UTC().Format(time.RFC3339), verdict, text)
+	line := fmt.Sprintf("- %s %s: %s\n", at.UTC().Format(time.RFC3339), verdict, text)
 	return vault.WriteAtomic(path, append(old, line...))
+}
+
+// MergeReviewed moves the answers in the file at src into the one at dst, for
+// a merge of two projects. Set aside under another name they would never be
+// read again, and all the user retired or closed there would be back. By time,
+// because the last line about an entry wins.
+func MergeReviewed(dst, src string) error {
+	var notes, answers []string
+	for _, path := range []string{dst, src} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+			if strings.HasPrefix(l, "- ") {
+				answers = append(answers, l)
+			} else if l != "" && !slices.Contains(notes, l) {
+				notes = append(notes, l)
+			}
+		}
+	}
+	when := func(l string) string {
+		at, _, _ := strings.Cut(strings.TrimPrefix(l, "- "), " ")
+		return at
+	}
+	slices.SortStableFunc(answers, func(a, b string) int { return strings.Compare(when(a), when(b)) })
+	text := strings.Join(notes, "\n") + "\n\n" + strings.Join(answers, "\n") + "\n"
+	if err := vault.WriteAtomic(dst, []byte(text)); err != nil {
+		return err
+	}
+	return os.Remove(src)
 }

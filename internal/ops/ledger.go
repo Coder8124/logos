@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Coder8124/logos/internal/deadend"
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/gitstate"
 	"github.com/Coder8124/logos/internal/session"
 	"github.com/Coder8124/logos/internal/textmatch"
@@ -25,7 +27,7 @@ type Ledger struct {
 	RuledOut    int    // dead ends still standing
 	MayNotHold  int    // of those, the ones whose named files changed since
 	Retired     int    // dead ends a person retired with `logos review --stale`
-	Settled     int    // dead ends and questions a later session replaced or closed
+	Settled     int    // dead ends and questions replaced or closed since
 	Questions   int    // open questions
 	Problems    int    // problems nobody closed
 	OnPage      int    // entries on the short page
@@ -34,6 +36,7 @@ type Ledger struct {
 	Worktrees   int    // linked worktree scopes read alongside the project's own
 	Repaired    int    // list lines read without the tool-call tags they were saved with
 	NotRuledOut int    // ruled-out entries left out because they say nothing was
+	Old         int    // earlier entries waiting for the user in `logos review --old`
 	// Measured is whether the dead ends were measured against a repository.
 	// Without one "may no longer hold" was not asked, which is not the same
 	// answer as "none changed".
@@ -97,7 +100,9 @@ func WriteLedger(vaultDir, project, repoDir string, accepted map[string]bool) (L
 	if err != nil {
 		return Ledger{}, err
 	}
+	old := len(entries.Old(st, time.Now()))
 	text, l := renderLedger(scope, scopes, st, gitstate.NewAnchors(repoDir))
+	l.Old = old
 	l.Path = path.Join(session.CheckpointDir, scope, session.LedgerFile)
 	// No lock: the content is a function of the checkpoints, and the write is
 	// an atomic rename, so two passes racing leave one whole ledger either way.
@@ -118,7 +123,7 @@ func LedgerReceipt(l Ledger) string {
 		retired = fmt.Sprintf(", %d retired in review", l.Retired)
 	}
 	if l.Settled > 0 {
-		retired += fmt.Sprintf(", %d replaced or closed by later sessions", l.Settled)
+		retired += fmt.Sprintf(", %d replaced or closed since", l.Settled)
 	}
 	wts := ""
 	if l.Worktrees > 0 {
@@ -138,13 +143,18 @@ func LedgerReceipt(l Ledger) string {
 	if l.MayBeOld > 0 {
 		maybe = fmt.Sprintf(" (%d in force may have been replaced)", l.MayBeOld)
 	}
+	waiting := ""
+	if l.Old > 0 {
+		waiting = fmt.Sprintf("\n%d earlier %s nobody has confirmed since, or sessions disagree on — keep or close them with `logos review --old`",
+			l.Old, plural(l.Old, "entry", "entries"))
+	}
 	return fmt.Sprintf("ledger: %d %s in force, %d superseded%s, %d ruled out (%s)%s, %d open %s, %d %s — %s%s%s\n"+
-		"short page at the top: %d %s in %d words, %d left off",
+		"short page at the top: %d %s in %d words, %d left off%s",
 		l.InForce, plural(l.InForce, "decision", "decisions"), l.Superseded, maybe,
 		l.RuledOut, measured, retired,
 		l.Questions, plural(l.Questions, "question", "questions"),
 		l.Problems, plural(l.Problems, "problem", "problems"), l.Path, wts, cleaned,
-		l.OnPage, plural(l.OnPage, "entry", "entries"), l.PageWords, l.LeftOff)
+		l.OnPage, plural(l.OnPage, "entry", "entries"), l.PageWords, l.LeftOff, waiting)
 }
 
 // ruling is one dead end across every checkpoint that recorded it.

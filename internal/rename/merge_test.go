@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Coder8124/logos/internal/session"
 )
 
 // A checkout that renamed itself after already accumulating history (a
@@ -245,5 +247,22 @@ func TestARenameThatOnlyDropsALedgerIsNotEmpty(t *testing.T) {
 	}
 	if res.Derived != 1 || res.Empty() {
 		t.Errorf("rename of a ledger-only folder gave %+v (Empty %v), want 1 ledger dropped and not empty", res, res.Empty())
+	}
+}
+
+func TestAMergeCombinesTheUsersReviewAnswers(t *testing.T) {
+	v := seedSplitVault(t)
+	for _, p := range []string{"logos", "brain"} {
+		if err := session.Retire(v, p, "tried mmap in "+p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := Run(seedDB(t), v, "logos", "brain", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := session.Reviews(v, "brain")
+	if err != nil || len(got) != 2 || res.Collisions != 0 {
+		t.Errorf("%d answers after the merge, %d collisions (%v), want 2 and 0", len(got), res.Collisions, err)
 	}
 }

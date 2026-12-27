@@ -253,7 +253,15 @@ func mergeDirInto(src, dst string, dryRun bool, derived map[string]bool) (moved,
 		if derived[sp] {
 			continue
 		}
-		if _, statErr := os.Stat(dp); statErr == nil {
+		if _, statErr := os.Stat(dp); statErr == nil && e.Name() == session.ReviewedFile {
+			moved++
+			if !dryRun {
+				if err := session.MergeReviewed(dp, sp); err != nil {
+					return moved, collisions, fmt.Errorf("combining %s with %s: %w", sp, dp, err)
+				}
+			}
+			continue
+		} else if statErr == nil {
 			dp = disambiguate(dp)
 			collisions++
 		}

@@ -36,7 +36,7 @@ func UpdatesReceipt(db *sql.DB, vaultDir string, c session.Checkpoint, earlier [
 	if err != nil {
 		return []string{fmt.Sprintf("The checkpoint is saved, but where earlier entries stand could not be worked out: %v.", err)}
 	}
-	var out, done []string
+	var out, done, suggested []string
 	failed := map[string]bool{}
 	for _, o := range st.Outcomes(c.Slug) {
 		switch {
@@ -44,17 +44,26 @@ func UpdatesReceipt(db *sql.DB, vaultDir string, c session.Checkpoint, earlier [
 			out = append(out, fmt.Sprintf("Update not applied, the rest is saved: %q — %s.", text.Ellipsize(o.Line, offeredText), o.Problem))
 		case o.Problem != "":
 			failed[o.Entry.ID] = true
-			out = append(out, fmt.Sprintf("%s was not changed: %s. Both are shown as disputed; ask the user, who can drop it with `logos forget`.", o.Entry.ID, o.Problem))
+			out = append(out, fmt.Sprintf("%s was not changed: %s. Both are shown as disputed; ask the user, who can keep or close it in `logos review --old`.", o.Entry.ID, o.Problem))
 		default:
+			u, err := session.ParseUpdate(o.Line)
+			if err == nil && u.Suggests() {
+				suggested = append(suggested, o.Entry.ID)
+				continue
+			}
 			done = append(done, o.Entry.ID+" "+became(o.Line))
 		}
 	}
 	if len(done) > 0 {
 		out = append([]string{fmt.Sprintf("Updated %d earlier %s: %s.", len(done), plural(len(done), "entry", "entries"), strings.Join(done, ", "))}, out...)
 	}
+	if len(suggested) > 0 {
+		out = append(out, fmt.Sprintf("Suggested an answer about %d earlier %s (%s); nothing changed. The user decides in `logos review --old`.",
+			len(suggested), plural(len(suggested), "entry", "entries"), strings.Join(suggested, ", ")))
+	}
 	for _, s := range st.All() {
 		if s.Status == session.StatusDisputed && !failed[s.ID] && !failed[s.Other] && s.Slugs[len(s.Slugs)-1] == c.Slug {
-			out = append(out, fmt.Sprintf("%s is disputed: %s. It stays in view until a session closes or replaces one side.", s.ID, st.Note(s)))
+			out = append(out, fmt.Sprintf("%s is disputed: %s. It stays in view until a session closes or replaces one side, or the user answers in `logos review --old`.", s.ID, st.Note(s)))
 		}
 	}
 	// A checkpoint that only answers an offer is not met with another.
