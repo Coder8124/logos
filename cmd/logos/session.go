@@ -25,6 +25,7 @@ import (
 	"github.com/Coder8124/logos/internal/secret"
 	"github.com/Coder8124/logos/internal/secretary"
 	"github.com/Coder8124/logos/internal/session"
+	"github.com/Coder8124/logos/internal/text"
 )
 
 // The continuity commands, mirroring the MCP tools of the same names.
@@ -934,9 +935,5 @@ func readAll(f io.Reader) (string, error) {
 }
 
 func oneLineOf(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 90 {
-		s = s[:89] + "…"
-	}
-	return s
+	return text.Ellipsize(strings.Join(strings.Fields(s), " "), 90)
 }
