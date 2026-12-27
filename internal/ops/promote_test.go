@@ -268,44 +268,103 @@ func TestTwoRelatedDecisionsRecordedTogetherDoNotSupersedeEachOther(t *testing.T
 	}
 }
 
-// A decision replaced and then put back by name before the pass that carries
-// out the first replacement.
+// A decision replaced and then put back by name, before and after the pass
+// that carries out the first replacement.
 func TestAReinstatedDecisionSupersedesTheOneThatReplacedIt(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		db, vault := reviewVault(t, false)
+		start := time.Now().Add(-2 * time.Hour)
+		promote := func() {
+			t.Helper()
+			if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
+			sittingAt(t, db, vault, start, conv, m, cookieDecision)
+		}
+		promote()
+		if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
+			t.Fatal(err)
+		}
+		saying(t, db, vault, "conv-2", start.Add(30*time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
+		promote()
+		if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
+			t.Fatal(err)
+		}
+		if between {
+			promote()
+		}
+		saying(t, db, vault, "conv-3", start.Add(time.Hour), "replace "+idOf(t, db, vault, jwtReversal)+": "+cookieDecision)
+		promote()
+		pend, err := memory.Pending(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range pend {
+			if err := memory.Accept(db, m.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		promote()
+		if s := standingDecisions(t, db); len(s) != 1 || !strings.Contains(s[0], cookieDecision) {
+			t.Errorf("pass in between %v: standing are %q, want only the reinstated decision", between, s)
+		}
+	}
+}
+
+// Remember is somebody saying it now, so words replaced earlier are saved.
+func TestRememberingWordsThatWereReplacedSavesThem(t *testing.T) {
+	db, _ := reviewVault(t, false)
+	const was = "Staging runs on port 8080"
+	say := func() RememberResult {
+		t.Helper()
+		res, err := Remember(db, RememberRequest{Memory: memory.Memory{Text: was, Kind: memory.Fact, Source: "manual"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	first := say()
+	if _, err := memory.Correct(db, nil, "", first.Receipt.ID, &memory.Memory{Text: "Staging runs on port 9090", Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if res := say(); !res.Receipt.Created() {
+		t.Errorf("saying it again did %+v, want it saved", res.Receipt)
+	}
+}
+
+// Asked once: a reinstatement waiting for the user is not queued again, and one
+// they turned down does not come back.
+func TestAReinstatedDecisionIsProposedOnceAndNotAfterTheUserTurnsItDown(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	start := time.Now().Add(-2 * time.Hour)
-	promote := func() {
+	promote := func(want int, when string) {
 		t.Helper()
-		if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
-			t.Fatal(err)
+		if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Proposed != want {
+			t.Fatalf("%s: proposed %d (%v), want %d", when, got.Proposed, err, want)
 		}
 	}
 	for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
 		sittingAt(t, db, vault, start, conv, m, cookieDecision)
 	}
-	promote()
+	promote(1, "held")
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
 	saying(t, db, vault, "conv-2", start.Add(30*time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
-	promote()
+	promote(1, "replaced")
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
+	promote(0, "replacement carried out")
 	saying(t, db, vault, "conv-3", start.Add(time.Hour), "replace "+idOf(t, db, vault, jwtReversal)+": "+cookieDecision)
-	promote()
-	pend, err := memory.Pending(db)
-	if err != nil {
+	promote(1, "put back")
+	promote(0, "still waiting")
+	if err := memory.Reject(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range pend {
-		if err := memory.Accept(db, m.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	promote()
-	if s := standingDecisions(t, db); len(s) != 1 || !strings.Contains(s[0], cookieDecision) {
-		t.Errorf("standing are %q, want only the reinstated decision", s)
-	}
+	promote(0, "turned down")
 }
 
 // "None this session" copied forward under Decisions is not proposed as one.

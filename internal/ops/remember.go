@@ -43,6 +43,7 @@ func Remember(db *sql.DB, req RememberRequest) (RememberResult, error) {
 		}
 	}
 	Anchor(&m, req.Dir)
+	m.Reinstate = true
 	r, err := memory.Store(db, req.Embed, req.Model, &m)
 	if err != nil && r.ID == 0 && r.Ref == 0 {
 		return RememberResult{}, err

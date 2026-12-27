@@ -16,6 +16,54 @@ func recalled(mems []Memory, text string) bool {
 	return false
 }
 
+// What was corrected can turn out right after all. Saying it again used to
+// reinforce the replaced memory: a receipt that read as saved, for words recall
+// never returned. An import says nothing new, so it still brings nothing back.
+func TestWordsThatWereReplacedAreStoredAgainOnlyWhenSaidAgain(t *testing.T) {
+	db, dir := vaultDB(t)
+	const was, now = "Staging runs on port 8080", "Staging runs on port 9090 since the proxy moved"
+	old := Memory{Text: was, Kind: Fact, Source: "manual"}
+	if _, err := Store(db, nil, "", &old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Correct(db, nil, "", old.ID, &Memory{Text: now, Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := Store(db, nil, "", &Memory{Text: was, Kind: Fact, Source: "claude-mem"})
+	if err != nil || r.Created() {
+		t.Fatalf("an import of a replaced memory did %+v (%v), want it already known", r, err)
+	}
+	if all, _ := All(db); recalled(all, was) {
+		t.Error("an import brought back what was corrected")
+	}
+
+	r, err = Store(db, nil, "", &Memory{Text: was, Kind: Fact, Source: "manual", Reinstate: true})
+	if err != nil || !r.Created() || r.ID == old.ID {
+		t.Fatalf("saying it again did %+v (%v), want a new memory", r, err)
+	}
+	if all, _ := All(db); !recalled(all, was) {
+		t.Error("said again, and still not recalled")
+	}
+	again, err := Store(db, nil, "", &Memory{Text: was, Kind: Fact, Source: "manual", Reinstate: true})
+	if err != nil || again.Created() || again.ID != r.ID {
+		t.Errorf("a third time did %+v (%v), want memory #%d reinforced", again, err, r.ID)
+	}
+
+	wiped := testDB(t)
+	SetVault(wiped, dir)
+	t.Cleanup(func() { SetVault(wiped, "") })
+	if _, _, err := Import(wiped, nil, "", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportLog(wiped, dir); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := All(wiped); !recalled(all, was) || !recalled(all, now) {
+		t.Error("deleting the index lost a memory")
+	}
+}
+
 // A correction is the user saying the old memory was wrong. Recall must stop
 // returning it whatever the question shares with it — the old wording is the
 // likeliest thing to be asked again — and the history must still say what was

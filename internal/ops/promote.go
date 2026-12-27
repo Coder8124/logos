@@ -128,6 +128,8 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 		m := memory.Memory{
 			Text: text, Kind: memory.Context, Project: project, Source: memory.SourceCheckpoints,
 			Salience: 0.7, Quarantined: true, Turn: checkpointsRef + strings.Join(slugs, ","),
+			// met has already kept out what the user answered.
+			Reinstate: true,
 		}
 		r, err := memory.Store(db, nil, "", &m)
 		if err != nil {
@@ -156,8 +158,19 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 	// What replaced a decision that is project memory is proposed at once: the
 	// old one stands in memory until somebody answers, so waiting for the new
 	// one to hold would leave the project remembering what it dropped.
+	settled, err := settledDecisions(db, mems)
+	if err != nil {
+		return done, errors.Join(append(failed, err)...)
+	}
 	for _, m := range mems {
 		if next := st.Successor(st.Of(session.RefOf(session.KindDecision, m.Text))); next != nil {
+			// Met before is no reason to skip one put back after it was replaced:
+			// the memory it once was is gone from recall, and the answer it was
+			// dropped for would stay there for good. Turned down, or already
+			// waiting or standing, still is.
+			if !settled[next.Ref.Key] {
+				delete(met, next.Ref.Key)
+			}
 			propose(next)
 		}
 	}
@@ -185,6 +198,27 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 	n, err := supersedeReplaced(db, standing, st, accepted)
 	done.Superseded = n
 	return done, errors.Join(append(failed, err)...)
+}
+
+// settledDecisions is the keys of the decisions there is nothing left to ask
+// about: standing in mems, waiting for review, or turned down.
+func settledDecisions(db *sql.DB, mems []memory.Memory) (map[string]bool, error) {
+	turnedDown, err := memory.DismissedTexts(db)
+	if err != nil {
+		return nil, err
+	}
+	waiting, err := memory.Pending(db)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for t := range turnedDown {
+		out[session.DecisionKey(t)] = true
+	}
+	for _, m := range append(waiting, mems...) {
+		out[session.DecisionKey(m.Text)] = true
+	}
+	return out, nil
 }
 
 // promotedMemories is the project's standing memories that came from its
