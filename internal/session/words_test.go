@@ -61,3 +61,41 @@ func TestAQuoteComesOffItsLineAndNamesThatEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestAQuoteWithUntidyMarksIsStillTakenOffToBeChecked(t *testing.T) {
+	for line, want := range map[string][2]string{
+		`Keep SQLite | user: "no servers, ever".`:                 {"Keep SQLite", "no servers, ever"},
+		`Keep SQLite | user: 'no servers, ever'`:                  {"Keep SQLite", "no servers, ever"},
+		`Keep SQLite | user: "no servers, ever`:                   {"Keep SQLite", "no servers, ever"},
+		`Keep SQLite | user: "no servers."`:                       {"Keep SQLite", "no servers."},
+		`route: Redis | user: "too heavy, really" | scope: local`: {"route: Redis | scope: local", "too heavy, really"},
+	} {
+		c := &Checkpoint{Failed: []string{line}}
+		got := c.LiftQuotes()
+		if len(got) != 1 || got[0].Text != want[1] || c.Failed[0] != want[0] {
+			t.Errorf("%s: got %q, left %q", line, got, c.Failed[0])
+		}
+	}
+}
+
+func TestOnlyWordsForAnEntryAreShownAsItsBacking(t *testing.T) {
+	id := entryID(RefOf(KindDecision, "Keep SQLite"))
+	first := Checkpoint{Slug: "1", TS: 100, Decisions: []string{"Keep SQLite"}, Words: []string{id + ": no servers, ever"}}
+	for name, tc := range map[string]struct {
+		update string
+		first  Checkpoint
+		want   string
+	}{
+		"a confirm keeps the rule itself":      {"confirm " + id, first, "no servers, ever"},
+		"a suggestion to close is not backing": {"suggest close " + id + ": moving", first, "no servers, ever"},
+		"a confirm fills a gap":                {"confirm " + id, Checkpoint{Slug: "1", TS: 100, Decisions: []string{"Keep SQLite"}}, "yes, keep doing that"},
+	} {
+		if _, err := ParseUpdate(tc.update); err != nil {
+			t.Fatal(err)
+		}
+		st := StandingsOf([]Checkpoint{{Slug: "2", TS: 200, Updates: []string{tc.update}, Words: []string{id + ": yes, keep doing that"}}, tc.first}, nil)
+		if s := st.ByID(id); s == nil || s.Said != tc.want {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+}

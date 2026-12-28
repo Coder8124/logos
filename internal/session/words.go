@@ -2,6 +2,8 @@ package session
 
 import (
 	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Coder8124/logos/internal/secret"
 	"github.com/Coder8124/logos/internal/untrusted"
@@ -20,9 +22,26 @@ type Quote struct {
 	Text string
 }
 
-// userWords wants the quote marks: `route: ... | user: name` is somebody's
-// record, not a quotation.
-var userWords = regexp.MustCompile(`(?is)^(.*?\S)\s*\|\s*user:\s*["“](.*\S.*)["”]\s*$`)
+// userWords wants an opening quote mark: `route: ... | user: name` is
+// somebody's record, not a quotation. It does not want a closing one: a quote
+// left in the entry for a missing mark is one nobody checked. Fields after the
+// quote, `| scope: local`, stay with the entry.
+var userWords = regexp.MustCompile(`(?is)^(.*?\S)\s*\|\s*user:\s*(["“”'‘’].*?)(\s*\|\s*[a-z_]+:.*)?$`)
+
+const quoteMarks = "\"“”'‘’"
+
+// unquoted takes the marks off a quote, and the full stop an agent put after
+// the closing one.
+func unquoted(s string) string {
+	_, size := utf8.DecodeRuneInString(s)
+	s = strings.TrimSpace(s[size:])
+	if closed := strings.TrimRight(s, ".,; "); closed != "" {
+		if last, size := utf8.DecodeLastRuneInString(closed); strings.ContainsRune(quoteMarks, last) {
+			return closed[:len(closed)-size]
+		}
+	}
+	return s
+}
 
 // LiftQuotes takes the quotes off the ends of c's entries and updates, and
 // returns them. They come off whether or not they turn out to be the user's:
@@ -35,11 +54,11 @@ func (c *Checkpoint) LiftQuotes() []Quote {
 		if m == nil {
 			return
 		}
-		*line = m[1]
+		*line = m[1] + m[3]
 		// As Commit will write it: masking a token changes the words, and so
 		// the ID.
-		masked, _ := secret.Mask("", m[1])
-		out = append(out, Quote{ID: id(untrusted.Inline(masked)), Text: m[2]})
+		masked, _ := secret.Mask("", *line)
+		out = append(out, Quote{ID: id(untrusted.Inline(masked)), Text: unquoted(m[2])})
 	}
 	for _, k := range []EntryKind{KindDecision, KindDeadEnd, KindQuestion, KindProblem} {
 		for i := range *c.list(k) {

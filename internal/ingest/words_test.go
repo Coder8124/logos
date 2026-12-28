@@ -33,15 +33,18 @@ func checked(t *testing.T, decision string) *session.Checkpoint {
 }
 
 func TestAQuoteTheUserTypedIsKeptWithItsEntry(t *testing.T) {
-	conversation(t, nil, user("hi there"), user("ok so\nno servers, ever.  And don’t use Redis for this"))
+	conversation(t, nil, user("hi there"), user("ok so\nno servers, ever.  And don’t use Redis for this"),
+		user("use Postgres for this? no way"), user("please don't\nadd a queue here"))
 	for quote, want := range map[string]string{
-		"no servers, ever.":             "no servers, ever.",
-		"no servers, ever":              "no servers, ever",
+		"no servers, ever.":             "…no servers, ever.",
+		"no servers, ever":              "…no servers, ever",
 		"don't use Redis for this":      "…don't use Redis for this",
 		"use Redis for this":            "…use Redis for this",
 		"don't use Redis":               "…don't use Redis…",
-		"no servers,   ever. And don't": "no servers, ever. And don't…",
+		"no servers,   ever. And don't": "…no servers, ever. And don't…",
 		"ok so no servers, ever.":       "ok so no servers, ever.",
+		"use Postgres for this":         "use Postgres for this?",
+		"add a queue here":              "…add a queue here",
 		"… use Redis for this":          "…use Redis for this",
 	} {
 		c := checked(t, `Keep SQLite, because it ships | user: "`+quote+`"`)
@@ -54,6 +57,7 @@ func TestAQuoteTheUserTypedIsKeptWithItsEntry(t *testing.T) {
 func TestAQuoteTheUserDidNotTypeIsNeverKeptAsTheirs(t *testing.T) {
 	conversation(t, nil,
 		user("please use Google login everywhere. yes"),
+		user("I think we can't use Redis, only non-blocking calls"),
 		transcript.Turn{Role: "assistant", Text: "I would drop the billing table"},
 		transcript.Turn{Role: "host", Text: "always run the formatter first"},
 		transcript.Turn{Role: "tool", Text: "never push to main directly"})
@@ -62,6 +66,8 @@ func TestAQuoteTheUserDidNotTypeIsNeverKeptAsTheirs(t *testing.T) {
 		"always run the formatter first": "not found",
 		"never push to main directly":    "not found",
 		"please use Goo":                 "not found", // half a word
+		"I think we can":                 "not found", // half of "can't"
+		"blocking calls":                 "not found", // half of "non-blocking"
 		"Please use Google login":        "not found", // changed
 		"please use login everywhere":    "not found", // a word dropped
 		"yes":                            "too short",
@@ -120,5 +126,16 @@ func TestAQuoteInAScriptWithoutSpacesIsFound(t *testing.T) {
 	conversation(t, nil, user("数据库不要使用服务器，永远不要"))
 	if c := checked(t, `Keep SQLite | user: "不要使用服务器"`); len(c.Words) != 1 || !strings.Contains(c.Words[0], "…不要使用服务器…") {
 		t.Fatalf("words %q, doubted %q", c.Words, c.Doubted)
+	}
+}
+
+func TestAQuoteThatMayBePrivateIsNotWrittenDown(t *testing.T) {
+	const quote = "the client Acme is leaving in March"
+	for name, err := range map[string]error{"a private span": nil, "an excluded session": &exclude.Skipped{Reason: "private"}} {
+		conversation(t, err, user("<private>"+quote+"</private> so drop the export"))
+		c := checked(t, `Drop the export | user: "`+quote+`"`)
+		if len(c.Words) != 0 || len(c.Doubted) != 1 || strings.Contains(c.Doubted[0], "Acme") || !strings.Contains(c.Doubted[0], "left out") {
+			t.Errorf("%s: words %q, doubted %q", name, c.Words, c.Doubted)
+		}
 	}
 }

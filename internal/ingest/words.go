@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Coder8124/logos/internal/exclude"
+	"github.com/Coder8124/logos/internal/secret"
 	"github.com/Coder8124/logos/internal/session"
 	"github.com/Coder8124/logos/internal/transcript"
 )
@@ -26,7 +27,7 @@ func CheckWords(vault string, c *session.Checkpoint, harness string) {
 	if len(quotes) == 0 {
 		return
 	}
-	typed, err := typedTurns(vault, harness, c.HostSession)
+	typed, private, err := typedTurns(vault, harness, c.HostSession)
 	for _, q := range quotes {
 		masked, found := redactText("The user's words", q.Text)
 		c.Redactions = append(c.Redactions, found...)
@@ -43,6 +44,12 @@ func CheckWords(vault string, c *session.Checkpoint, harness string) {
 		case !ok:
 			why = "not found in what the user typed in this conversation"
 		}
+		if why != "" && private {
+			// The transcript has "[private]" where the words were, so this may
+			// be them, copied without the tags.
+			c.Doubted = append(c.Doubted, strings.TrimSpace(fmt.Sprintf("%s (%s): the quote is left out, because part of this conversation is private", q.ID, why)))
+			continue
+		}
 		if why != "" {
 			c.Doubted = append(c.Doubted, strings.TrimSpace(fmt.Sprintf("%s (%s): %s", q.ID, why, q.Text)))
 			continue
@@ -52,45 +59,43 @@ func CheckWords(vault string, c *session.Checkpoint, harness string) {
 	}
 }
 
-// typedTurns is what the user typed in a conversation, newest turn first, a
-// line for each of theirs. Masked before it is matched, as the quote is. The
-// host's own file first, because the vault's copy may trail it by the very
-// message being quoted.
-func typedTurns(vault, harness, id string) ([]string, error) {
+// typedTurns is what the user typed in a conversation, newest turn first, and
+// whether any of it was marked private or excluded. Masked before it is
+// matched, as the quote is. The host's own file first, because the vault's copy
+// may trail it by the very message being quoted.
+func typedTurns(vault, harness, id string) (typed []string, private bool, err error) {
 	if id == "" {
-		return nil, fmt.Errorf("the host did not say which conversation this is")
+		return nil, false, fmt.Errorf("the host did not say which conversation this is")
 	}
 	if strings.TrimSpace(harness) == "" {
-		return nil, fmt.Errorf("the host that wrote it is not named")
+		return nil, false, fmt.Errorf("the host that wrote it is not named")
 	}
 	s, err := findTranscript(vault, harness, id)
 	if err != nil {
 		if _, skipped := exclude.IsSkipped(err); skipped {
-			return nil, err
+			return nil, true, err
 		}
 		p := session.FindTranscript(vault, id)
 		if p == "" {
-			return nil, err
+			return nil, false, err
 		}
 		if s, err = transcript.ReadFile(harness, p); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	var out []string
 	for i := len(s.Turns) - 1; i >= 0; i-- {
 		if s.Turns[i].Role != "user" {
 			continue
 		}
 		said, _ := redactText("transcript", s.Turns[i].Text)
-		lines := PersonsLines(said)
-		for j := range lines {
-			lines[j] = plainQuotes(lines[j])
-		}
-		if len(lines) > 0 {
-			out = append(out, strings.Join(lines, "\n"))
+		private = private || strings.Contains(said, secret.PrivateMarker)
+		// One line: a break is not the end of a sentence, and "don't⏎use
+		// Redis" has to show where it was cut like any other.
+		if line := plainQuotes(strings.Join(PersonsLines(said), "\n")); line != "" {
+			typed = append(typed, line)
 		}
 	}
-	return out, nil
+	return typed, private, nil
 }
 
 var straight = strings.NewReplacer("“", `"`, "”", `"`, "‘", "'", "’", "'")
@@ -102,31 +107,34 @@ func plainQuotes(s string) string { return strings.Join(strings.Fields(straight.
 
 // findWords looks for quote in what the user typed and returns it with "…"
 // where it was cut out of a longer sentence: "use Redis" is in "don't use
-// Redis", and shown bare it would be the opposite of what they said.
+// Redis", and shown bare it would be the opposite of what they said. A "?" or
+// "!" after it comes along, since without it a question reads as an order.
 func findWords(typed []string, quote string) (string, bool) {
 	if quote == "" {
 		return "", false
 	}
 	for _, turn := range typed {
-		// Same length, so a place in one is the same place in the other.
-		flat := strings.ReplaceAll(turn, "\n", " ")
 		for from := 0; ; {
-			i := strings.Index(flat[from:], quote)
+			i := strings.Index(turn[from:], quote)
 			if i < 0 {
 				break
 			}
 			i += from
 			end := i + len(quote)
-			if !splitsWord(flat, i) && !splitsWord(flat, end) {
+			if !splitsWord(turn, i) && !splitsWord(turn, end) {
 				if !startsSentence(turn[:i]) {
 					quote = "…" + quote
+				}
+				rest := strings.TrimLeft(turn[end:], sentenceEnds)
+				if marks := turn[end : len(turn)-len(rest)]; strings.ContainsAny(marks, "?!？！") {
+					quote, end = quote+marks, end+len(marks)
 				}
 				if !endsSentence(turn[:end], turn[end:]) {
 					quote += "…"
 				}
 				return quote, true
 			}
-			_, size := utf8.DecodeRuneInString(flat[i:])
+			_, size := utf8.DecodeRuneInString(turn[i:])
 			from = i + size
 		}
 	}
@@ -138,8 +146,19 @@ func findWords(typed []string, quote string) (string, bool) {
 func splitsWord(s string, i int) bool {
 	before, _ := utf8.DecodeLastRuneInString(s[:i])
 	after, _ := utf8.DecodeRuneInString(s[i:])
-	return i > 0 && i < len(s) && inWord(before) && inWord(after)
+	if i == 0 || i == len(s) {
+		return false
+	}
+	// "can" is not in "can't", nor "blocking" in "non-blocking".
+	if joins(after) {
+		after, _ = utf8.DecodeRuneInString(s[i+1:])
+	} else if joins(before) {
+		before, _ = utf8.DecodeLastRuneInString(s[:i-1])
+	}
+	return inWord(before) && inWord(after)
 }
+
+func joins(r rune) bool { return r == '\'' || r == '-' }
 
 // inWord leaves out the scripts written without spaces, where every cut is
 // between two letters and none of them says a word was split.
@@ -152,7 +171,7 @@ const sentenceEnds = ".!?。！？"
 
 func startsSentence(before string) bool {
 	said := strings.TrimRight(before, " ")
-	if said == "" || strings.HasSuffix(said, "\n") {
+	if said == "" {
 		return true
 	}
 	last, _ := utf8.DecodeLastRuneInString(said)
@@ -162,7 +181,7 @@ func startsSentence(before string) bool {
 
 func endsSentence(quoted, after string) bool {
 	rest := strings.TrimLeft(after, sentenceEnds)
-	if rest == "" || rest[0] == '\n' {
+	if rest == "" {
 		return true
 	}
 	last, _ := utf8.DecodeLastRuneInString(quoted + after[:len(after)-len(rest)])

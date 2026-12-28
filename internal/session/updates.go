@@ -455,12 +455,32 @@ func StandingsOf(cps []Checkpoint, accepted map[string]bool, answers ...Answer) 
 		for _, line := range c.Updates {
 			st.outcomes[c.Slug] = append(st.outcomes[c.Slug], st.apply(line, c, who))
 		}
+		verbs := map[string]string{}
+		for _, line := range c.Updates {
+			if u, err := ParseUpdate(line); err == nil {
+				verbs[u.ID] = u.Verb
+			}
+		}
 		for _, line := range c.Words {
-			if q, ok := parseWords(line); ok {
-				if s := st.ByID(q.ID); s != nil {
+			q, ok := parseWords(line)
+			if !ok {
+				continue
+			}
+			s := st.ByID(q.ID)
+			if s == nil {
+				continue
+			}
+			switch verbs[q.ID] {
+			case "", verbReplace: // the entry's own quote
+				s.Said = q.Text
+			case verbConfirm:
+				// "yes, keep that" must not push out the rule it agrees with.
+				if s.Said == "" {
 					s.Said = q.Text
 				}
 			}
+			// Said while closing an entry, or asking to, it is a reason
+			// against the entry, which the page would show as one for it.
 		}
 	}
 	for _, a := range answers {
