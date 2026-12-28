@@ -535,6 +535,7 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 	// to the turns it came from. The harness is the client that is checkpointing:
 	// its transcript is the one the host session id names.
 	turnsNote := ingest.StampTurns(s.vault, c, s.clientAgent)
+	ingest.CheckWords(s.vault, c, s.clientAgent)
 	if err := session.Commit(s.DB, s.vault, c); err != nil {
 		return "", err
 	}

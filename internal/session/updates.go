@@ -163,6 +163,7 @@ type Standing struct {
 	ID     string
 	Ref    EntryRef
 	Text   string // as last recorded
+	Said   string // the user's own words behind it, "" when none were kept
 	Status Status
 	// Agent, At and Reason say who closed, replaced or disputed it, when and
 	// why. Other is the entry that replaced it, or that it is disputed with.
@@ -453,6 +454,13 @@ func StandingsOf(cps []Checkpoint, accepted map[string]bool, answers ...Answer) 
 		}
 		for _, line := range c.Updates {
 			st.outcomes[c.Slug] = append(st.outcomes[c.Slug], st.apply(line, c, who))
+		}
+		for _, line := range c.Words {
+			if q, ok := parseWords(line); ok {
+				if s := st.ByID(q.ID); s != nil {
+					s.Said = q.Text
+				}
+			}
 		}
 	}
 	for _, a := range answers {

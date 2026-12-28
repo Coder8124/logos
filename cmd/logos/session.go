@@ -314,6 +314,7 @@ func runCheckpoint(args []string) error {
 		}
 		turnsNote = ingest.StampTurns(ix.Vault, c, c.Agent)
 	}
+	ingest.CheckWords(ix.Vault, c, c.Agent)
 	if err := session.Commit(ix.DB, ix.Vault, c); err != nil {
 		return err
 	}

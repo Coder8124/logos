@@ -10,10 +10,12 @@ package advice
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Coder8124/logos/internal/claims"
 	"github.com/Coder8124/logos/internal/deadend"
 	"github.com/Coder8124/logos/internal/session"
+	"github.com/Coder8124/logos/internal/text"
 )
 
 // Fields is how one front end names a checkpoint's fields, so a nudge tells
@@ -71,6 +73,19 @@ func Checkpoint(c session.Checkpoint, earlier []session.Checkpoint, repaired, dr
 	}
 	if n := deadend.UnplacedToolchain(c.Failed); n > 0 {
 		out = append(out, fmt.Sprintf("Recorded as given; %s about a tool, package manager or PATH with no layer — one that is about this machine's toolchain rather than the code belongs as `route: ... | observation: ... | layer: environment`, so an agent on another toolchain can tell it does not apply to them.", count(n, f.RuledOut)))
+	}
+	if n := len(c.Words); n > 0 {
+		out = append(out, fmt.Sprintf("Kept the user's words behind %s, found in what they typed in this conversation.", count(n, [2]string{"entry", "entries"})))
+	}
+	if n := len(c.Doubted); n > 0 {
+		var lines []string
+		for _, d := range c.Doubted[:min(n, 3)] {
+			lines = append(lines, text.Ellipsize(d, 200))
+		}
+		if n > 3 {
+			lines = append(lines, fmt.Sprintf("and %d more", n-3))
+		}
+		out = append(out, fmt.Sprintf("%s not kept as the user's words, and marked so in the file: %s.", count(n, [2]string{"quote is", "quotes are"}), strings.Join(lines, "; ")))
 	}
 	return out
 }
