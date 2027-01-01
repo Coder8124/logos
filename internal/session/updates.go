@@ -583,14 +583,25 @@ func (s *Standing) dispute(c Checkpoint, reason string, with *Standing) {
 // hold is a session saying an entry stands, by confirming it (asked) or by
 // recording it again. For one another session retired that is a disagreement,
 // and Logos does not pick the winner: both stay in view until one is closed
-// or replaced.
+// or replaced. A session that goes back to what it replaced is saying so about
+// the replacement too, or both would stand with nothing said.
 func (st Standings) hold(s *Standing, c Checkpoint, who string, asked bool) {
 	if who != s.first && !slices.Contains(s.Held, who) {
 		s.Held = append(s.Held, who)
 	}
 	switch {
 	case s.Retired() && s.by == who:
+		now := st.Successor(s)
 		s.reopen()
+		switch {
+		case now == nil:
+		case recordedIn(*c.list(now.Ref.Kind), now.Ref):
+			// Listed side by side, so it chose neither.
+			now.dispute(c, "", s)
+			s.dispute(c, "", now)
+		default:
+			now.contend(s, c, who)
+		}
 	case s.Retired():
 		s.heldBy = who
 		other := st.ByID(s.Other)
