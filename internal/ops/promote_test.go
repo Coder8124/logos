@@ -587,3 +587,92 @@ func TestReplacingADecisionTheReviewSwitchAcceptedNeedsNoUser(t *testing.T) {
 		t.Errorf("standing is %q, want the replacement", m.Text)
 	}
 }
+
+// A replacement the user accepted and then reworded is still the replacement:
+// its old wording is not proposed again, and the decision it replaced goes.
+func TestAReplacementTheUserRewordedStillReplaces(t *testing.T) {
+	const once, twice = "Sign in with JWT held for an hour", "Sign in with JWT held for ten minutes"
+	for _, rebuilt := range []bool{false, true} {
+		db, vault := reviewVault(t, false)
+		start := time.Now().Add(-2 * time.Hour)
+		promote := func(want int) Promotion {
+			t.Helper()
+			p, err := PromoteDecisions(db, vault, "kestrel")
+			if err != nil || p.Proposed != want {
+				t.Fatalf("rebuilt %v: %+v (%v), want %d proposed", rebuilt, p, err, want)
+			}
+			return p
+		}
+		for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
+			sittingAt(t, db, vault, start, conv, m, cookieDecision)
+		}
+		promote(1)
+		if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
+			t.Fatal(err)
+		}
+		saying(t, db, vault, "conv-2", start.Add(30*time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
+		promote(1)
+		id := onlyPending(t, db).ID
+		if err := memory.Accept(db, id); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{once, twice} {
+			c, err := memory.Correct(db, nil, "", id, &memory.Memory{Text: text, Source: "manual"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id = c.ID
+		}
+		if rebuilt {
+			db = openIndexAt(t, vault)
+			if _, _, err := memory.Import(db, nil, "", vault); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := memory.ImportLog(db, vault); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if p := promote(0); p.Superseded != 1 {
+			t.Errorf("rebuilt %v: superseded %d, want the replaced decision", rebuilt, p.Superseded)
+		}
+		promote(0)
+		all, err := memory.All(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all) != 1 || all[0].Text != twice {
+			t.Errorf("rebuilt %v: standing are %+v, want only the user's wording", rebuilt, all)
+		}
+	}
+}
+
+// A replacement only the review switch let in does not become the user's by
+// being reworded: an agent can reword one too.
+func TestARewordedReplacementNobodyAcceptedLeavesTheAcceptedDecision(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	start := time.Now().Add(-2 * time.Hour)
+	for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
+		sittingAt(t, db, vault, start, conv, m, cookieDecision)
+	}
+	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
+		t.Fatal(err)
+	}
+	saying(t, db, vault, "conv-2", start.Add(30*time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
+	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+		t.Fatal(err)
+	}
+	id := onlyPending(t, db).ID
+	if err := memory.AcceptAuto(db, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memory.Correct(db, nil, "", id, &memory.Memory{Text: "Sign in with JWT held for an hour", Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := PromoteDecisions(db, vault, "kestrel")
+	if err != nil || p.Superseded != 0 || p.Proposed != 0 {
+		t.Errorf("%+v (%v), want nothing proposed or superseded", p, err)
+	}
+}

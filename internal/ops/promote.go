@@ -30,6 +30,15 @@ type Promotion struct {
 	Proposed   int // decisions put in the review queue as project memory
 	Superseded int // promoted decisions replaced by the accepted one a session named
 	Closed     int // promoted decisions closed since, left out of recall
+	Reopened   int // closed ones that stand again, back in recall
+}
+
+// Add counts another scope's pass in with this one, to report them together.
+func (p *Promotion) Add(o Promotion) {
+	p.Proposed += o.Proposed
+	p.Superseded += o.Superseded
+	p.Closed += o.Closed
+	p.Reopened += o.Reopened
 }
 
 // decided is one decision as a checkpoint recorded it, keyed and tokenised
@@ -162,6 +171,16 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 	if err != nil {
 		return done, errors.Join(append(failed, err)...)
 	}
+	reworded, err := rewordedDecisions(db, project, st)
+	if err != nil {
+		return done, errors.Join(append(failed, err)...)
+	}
+	for k, by := range reworded {
+		settled[k] = true
+		if by.accepted {
+			accepted[k] = true
+		}
+	}
 	for _, m := range mems {
 		if next := st.Successor(st.Of(session.RefOf(session.KindDecision, m.Text))); next != nil {
 			// Met before is no reason to skip one put back after it was replaced:
@@ -183,19 +202,33 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 	for _, m := range mems {
 		s := st.Of(session.RefOf(session.KindDecision, m.Text))
 		if s == nil || s.Status != session.StatusClosed || m.Pin == memory.PinAlways {
+			// Closed once and standing again. Lifted only when it was a close
+			// that left it out.
+			if m.Pin == memory.PinNever && s != nil && !s.Retired() {
+				ours, err := memory.ExcludedAsClosed(db, m.ID)
+				if err == nil && ours {
+					err = memory.Unpin(db, m.ID)
+				}
+				if err != nil {
+					failed = append(failed, fmt.Errorf("could not bring memory #%d back into recall: %w", m.ID, err))
+				} else if ours {
+					m.Pin = memory.PinNone
+					done.Reopened++
+				}
+			}
 			standing = append(standing, m)
 			continue
 		}
 		if m.Pin == memory.PinNever {
 			continue
 		}
-		if err := memory.Exclude(db, m.ID); err != nil {
+		if err := memory.ExcludeClosed(db, m.ID); err != nil {
 			failed = append(failed, fmt.Errorf("could not leave closed memory #%d out of recall: %w", m.ID, err))
 			continue
 		}
 		done.Closed++
 	}
-	n, err := supersedeReplaced(db, standing, st, accepted)
+	n, err := supersedeReplaced(db, standing, st, accepted, reworded)
 	done.Superseded = n
 	return done, errors.Join(append(failed, err)...)
 }
@@ -217,6 +250,44 @@ func settledDecisions(db *sql.DB, mems []memory.Memory) (map[string]bool, error)
 	}
 	for _, m := range append(waiting, mems...) {
 		out[session.DecisionKey(m.Text)] = true
+	}
+	return out, nil
+}
+
+// A rewording is the memory a promoted decision was corrected to.
+type rewording struct {
+	memory.Memory // zero when the correction was forgotten since
+	accepted      bool
+}
+
+// rewordedDecisions is, by the key of its old wording, each promoted decision
+// whose memory was corrected. The correction is not from a checkpoint and not
+// in the ledger's words, so nothing matched it: the old wording was proposed
+// again, and what it had replaced stayed in recall.
+//
+// A memory replaced because a session replaced the decision is not one, and
+// reads the same in the timeline. What tells them apart is the ledger: when a
+// session has since named something in the place of the newer one, the old
+// wording is an answer put back.
+func rewordedDecisions(db *sql.DB, project string, st session.Standings) (map[string]rewording, error) {
+	replaced, err := memory.ReplacedTexts(db, project)
+	if err != nil || len(replaced) == 0 {
+		return nil, err
+	}
+	mems, err := memory.AllInProject(db, project)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[int64]memory.Memory{}
+	for _, m := range mems {
+		byID[m.ID] = m
+	}
+	out := map[string]rewording{}
+	for text, by := range replaced {
+		m := byID[by.ID]
+		if st.Successor(st.Of(session.RefOf(session.KindDecision, m.Text))) == nil {
+			out[session.DecisionKey(text)] = rewording{m, by.Accepted}
+		}
 	}
 	return out, nil
 }
@@ -469,7 +540,9 @@ func reversedAfter(hist []session.Checkpoint, per [][]decided, h *held) bool {
 // Through Correct, which folds the old memory into its replacement with its
 // uid named, never edited in place: what the project used to hold stays on
 // record as what it used to hold.
-func supersedeReplaced(db *sql.DB, mems []memory.Memory, st session.Standings, accepted map[string]bool) (int, error) {
+//
+// A replacement corrected since is the memory it was corrected to.
+func supersedeReplaced(db *sql.DB, mems []memory.Memory, st session.Standings, accepted map[string]bool, reworded map[string]rewording) (int, error) {
 	var n int
 	var failed []error
 	gone := map[int64]bool{}
@@ -482,10 +555,14 @@ func supersedeReplaced(db *sql.DB, mems []memory.Memory, st session.Standings, a
 		i := slices.IndexFunc(mems, func(m memory.Memory) bool {
 			return m.ID != old.ID && !gone[m.ID] && session.DecisionKey(m.Text) == next.Ref.Key
 		})
-		if i < 0 {
+		by := reworded[next.Ref.Key].Memory
+		if i >= 0 {
+			by = mems[i]
+		}
+		if by.ID == 0 || by.ID == old.ID || gone[by.ID] {
 			continue
 		}
-		c, err := memory.Correct(db, nil, "", old.ID, &memory.Memory{Text: mems[i].Text, Source: memory.SourceCheckpoints})
+		c, err := memory.Correct(db, nil, "", old.ID, &memory.Memory{Text: by.Text, Source: memory.SourceCheckpoints})
 		if err != nil {
 			failed = append(failed, fmt.Errorf("could not supersede memory #%d: %w", old.ID, err))
 			continue
@@ -513,6 +590,10 @@ func PromotionReceipt(p Promotion) string {
 	if p.Closed > 0 {
 		said = append(said, fmt.Sprintf("%d promoted %s closed, no longer recalled (`logos memory pin <id>` brings one back)",
 			p.Closed, plural(p.Closed, "decision", "decisions")))
+	}
+	if p.Reopened > 0 {
+		said = append(said, fmt.Sprintf("%d promoted %s closed earlier and standing again, recalled again",
+			p.Reopened, plural(p.Reopened, "decision", "decisions")))
 	}
 	if len(said) == 0 {
 		return ""

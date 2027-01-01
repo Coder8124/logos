@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Argument checking against the schemas the server already publishes.
@@ -245,6 +247,10 @@ var (
 	// nextRecord is where a second structured ruled-out record starts on the
 	// same line as the first.
 	nextRecord = regexp.MustCompile(`;\s*route:`)
+	// nextUpdate is where a second update starts on the same line as the first.
+	nextUpdate = regexp.MustCompile(`(?i);\s*(?:\d{1,3}[.)]\s+)?(?:confirm|replace|close|suggest keep|suggest close)\s+[dxqp]-[0-9a-f]{6}\b`)
+	// unfinished is a line that stopped in the middle of a sentence.
+	unfinished = regexp.MustCompile(`(?i)([,:(–—]|\s-|\b(and|or|but|because|so|if|the|a|an|to|of|for|in|on|at|with|by|from|as|than|that|not|is|are))$`)
 )
 
 // listText reads a list an agent sent as one string: a JSON array, items in
@@ -256,10 +262,9 @@ var (
 // still cut there. For the same reason a bullet's marker is a marker only with
 // a space after it, or "--no-verify" lost its dashes.
 func listText(k, v string) []string {
-	v = strings.TrimSpace(v)
-	if strings.HasPrefix(v, "[") {
+	if t := strings.TrimSpace(v); strings.HasPrefix(t, "[") {
 		var items []string
-		if json.Unmarshal([]byte(v), &items) == nil {
+		if json.Unmarshal([]byte(t), &items) == nil {
 			return nonEmpty(items)
 		}
 	}
@@ -269,37 +274,55 @@ func listText(k, v string) []string {
 	})
 
 	var out []string
-	marked := false // the list has bullets, so a line without one continues the last
-	for _, line := range strings.Split(v, "\n") {
-		line = strings.TrimSpace(line)
+	marked, indent := false, 0 // the list has bullets, and how far in the last item's line was
+	for _, raw := range strings.Split(v, "\n") {
+		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
 		}
 		starts := bullet.MatchString(line) || numbered.MatchString(line)
+		in := len(raw) - len(strings.TrimLeft(raw, " \t"))
 		// A line opening with a tag is never a continuation: it may be a host's
 		// markup for the next list, which session.Repair has to see on its own.
-		if marked && !starts && !strings.HasPrefix(line, "<") {
+		if marked && !starts && !strings.HasPrefix(line, "<") && (in > indent || wrapped(out[len(out)-1], line)) {
 			out[len(out)-1] += " " + line
 			continue
 		}
-		marked = marked || starts
+		marked, indent = marked || starts, in
 		out = append(out, bullet.ReplaceAllString(line, ""))
 	}
 	switch k {
 	case "files":
 		return nonEmpty(strings.Split(strings.Join(out, ";"), ";"))
 	case "failed":
-		var records []string
-		for _, line := range out {
-			for at := nextRecord.FindStringIndex(line); at != nil; at = nextRecord.FindStringIndex(line) {
-				records = append(records, line[:at[0]])
-				line = strings.TrimSpace(line[at[0]+1:])
-			}
-			records = append(records, line)
-		}
-		out = records
+		out = cutBefore(out, nextRecord)
+	case "updates":
+		out = cutBefore(out, nextUpdate)
 	}
 	return nonEmpty(out)
+}
+
+// cutBefore splits each line at the semicolons that next matches, and at no
+// other: the text around them is prose.
+func cutBefore(lines []string, next *regexp.Regexp) []string {
+	var out []string
+	for _, line := range lines {
+		for at := next.FindStringIndex(line); at != nil; at = next.FindStringIndex(line) {
+			out = append(out, line[:at[0]])
+			line = strings.TrimSpace(line[at[0]+1:])
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// wrapped is whether line goes on with the item before it, when neither a
+// bullet nor its indentation says. A line that could stand alone is taken as
+// an item whose bullet was left off: two decisions joined into one are
+// confirmed, replaced and searched as one from then on.
+func wrapped(before, line string) bool {
+	first, _ := utf8.DecodeRuneInString(line)
+	return unicode.IsLower(first) || unfinished.MatchString(before)
 }
 
 func nonEmpty(items []string) []string {
