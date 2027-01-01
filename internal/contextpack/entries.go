@@ -27,8 +27,11 @@ const questionWords = 30
 
 var (
 	asksFor = regexp.MustCompile(`(?i)^(can|could|would|will)\s+you\b`)
-	asks    = regexp.MustCompile(`(?i)^(what|what's|why|how|who|which|where|when|did|does)\b`)
-	howTo   = regexp.MustCompile(`(?i)^how\s+to\b`)
+	// asks wants a verb after when and where, which as often open a condition:
+	// "When sessions are empty, show an error" is work, and read as a question
+	// it lost its stopping place.
+	asks  = regexp.MustCompile(`(?i)^(what|what's|why|how|who|which|did|does|(when|where)('s|’s|\s+(did|do|does|is|are|was|were|will|would|should|can|could|has|have|had)))\b`)
+	howTo = regexp.MustCompile(`(?i)^how\s+to\b`)
 	// position is a question whose answer is the checkpoint itself.
 	position = regexp.MustCompile(`(?i)\b(where\s+(did|do|does|are|were|was|is)\s+(we|i|you|it|things|the\s+(last|previous))|(left|leave)\s+off|stopped|working\s+on|next\s+steps?|what'?s\s+next|do\s+next|status|progress|pick\s+(it\s+|this\s+)?up|catch\s+(me\s+)?up|(last|previous)\s+(session|agent|checkpoint))\b`)
 	// carryOn is the wording of a plain resume, whose remainder is the project.

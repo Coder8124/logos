@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -227,8 +228,8 @@ func noControl(s string) string {
 	}, s)
 }
 
-// RenderConversation is resume narrowed to one conversation: its latest
-// checkpoint in full, and the rest of its chain as a list to pull on.
+// RenderConversation is resume narrowed to one conversation: its last
+// working checkpoint in full, and the rest of its chain as a list to pull on.
 //
 // Deliberately not the whole context pack. The pack answers "what does this
 // project know", and its memories and other open work are why a narrowed
@@ -236,7 +237,10 @@ func noControl(s string) string {
 // in flight wants this one's stopping place without the other two mixed in.
 func RenderConversation(projectName string, c Conversation) string {
 	var b strings.Builder
-	l := c.Latest
+	// Where work stopped, not a later checkpoint that only answers for earlier
+	// entries: that one has no state and no next step to open with.
+	at := max(slices.IndexFunc(c.Chain, func(c Checkpoint) bool { return !c.OnlyUpdates() }), 0)
+	l, earlier := c.Chain[at], c.Chain[at+1:]
 	fmt.Fprintf(&b, "# Resuming conversation %s in %s\n\n", untrusted.Inline(c.ID), untrusted.Inline(projectName))
 	if c.Name != "" {
 		fmt.Fprintf(&b, "**Conversation:** %s\n\n", c.Name)
@@ -252,6 +256,9 @@ func RenderConversation(projectName string, c Conversation) string {
 		b.WriteString(" auto — not written by an agent, unverified: it lists what ran, not what worked.")
 	}
 	b.WriteString("\n\n")
+	if at > 0 {
+		fmt.Fprintf(&b, "_%d newer %s only what became of earlier entries._\n\n", at, map[bool]string{true: "checkpoint records", false: "checkpoints record"}[at == 1])
+	}
 	field := func(label, v string) {
 		if v = untrusted.Inline(v); v != "" {
 			fmt.Fprintf(&b, "**%s:** %s\n\n", label, v)
@@ -270,7 +277,7 @@ func RenderConversation(projectName string, c Conversation) string {
 		b.WriteString("\n")
 	}
 	field("They were doing", l.Task)
-	if why, _ := IntentFor(l, c.Chain[1:]); why != "" {
+	if why, _ := IntentFor(l, earlier); why != "" {
 		field("Why", why)
 	}
 	field("State", l.State)
@@ -279,9 +286,9 @@ func RenderConversation(projectName string, c Conversation) string {
 	list("Decided", l.Decisions)
 	list("Blockers", l.Blockers)
 	field("Next", l.Next)
-	if len(c.Chain) > 1 {
-		fmt.Fprintf(&b, "## Earlier in this conversation (%d)\n\n", len(c.Chain)-1)
-		for _, e := range c.Chain[1:] {
+	if len(earlier) > 0 {
+		fmt.Fprintf(&b, "## Earlier in this conversation (%d)\n\n", len(earlier))
+		for _, e := range earlier {
 			task := untrusted.Inline(e.Task)
 			if task == "" {
 				task = "(no task recorded)"
