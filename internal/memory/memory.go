@@ -1608,6 +1608,27 @@ func Unpin(db *sql.DB, id int64) error { return setPin(db, id, PinNone, "unpinne
 // hand) — where the honest action is "stop showing me this", not "erase it".
 func Exclude(db *sql.DB, id int64) error { return setPin(db, id, PinNever, "excluded") }
 
+// closedVerb is how the log words an exclusion made because a session closed
+// the decision, so that it can be told from one the user made.
+const closedVerb = "left out, closed by a session"
+
+// ExcludeClosed is Exclude for a decision a session closed.
+func ExcludeClosed(db *sql.DB, id int64) error { return setPin(db, id, PinNever, closedVerb) }
+
+// ExcludedAsClosed is whether the last thing to set a memory's pin was
+// ExcludeClosed. Only then is the exclusion Logos's to lift: the user's own
+// stands until they lift it. Read from the log, which a rebuild restores.
+func ExcludedAsClosed(db *sql.DB, id int64) (bool, error) {
+	var detail string
+	err := db.QueryRow(`SELECT detail FROM memory_log WHERE mem_id = ? AND event = ? AND
+		(detail LIKE 'pinned: %' OR detail LIKE 'unpinned: %' OR detail LIKE 'excluded: %' OR detail LIKE ? || ': %')
+		ORDER BY ts DESC, id DESC LIMIT 1`, id, EvUpdated, closedVerb).Scan(&detail)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return strings.HasPrefix(detail, closedVerb+": "), err
+}
+
 // setPin is Forget's pattern without the delete: snapshot for the log, change
 // the row, log the event, flush to the vault so the state survives `rm -rf
 // .logos`.

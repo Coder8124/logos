@@ -220,3 +220,50 @@ func TestADecisionASessionClosedIsNoLongerRecalledUntilTheUserPinsIt(t *testing.
 		t.Errorf("the user brought it back and it was left out again: %+v %v", got, err)
 	}
 }
+
+func TestADecisionConfirmedAfterASessionClosedItIsRecalledAgain(t *testing.T) {
+	for _, userToo := range []bool{false, true} {
+		db, vault := reviewVault(t, true)
+		checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision}, []string{cookieDecision})
+		if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := AutoReview(db, vault, time.Now()); err != nil || n != 1 {
+			t.Fatalf("the review switch accepted %d (%v), want 1", n, err)
+		}
+		id := idOf(t, db, vault, cookieDecision)
+		saying(t, db, vault, "conv-9", time.Now().Add(-3*time.Minute), "close "+id+": sessions are gone")
+		if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Closed != 1 {
+			t.Fatalf("closed %d (%v), want 1", got.Closed, err)
+		}
+		// Left out by the user as well: theirs to lift, whatever sessions say.
+		if userToo {
+			if err := memory.Exclude(db, onlyAccepted(t, db).ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		saying(t, db, vault, "conv-9", time.Now().Add(-2*time.Minute), "confirm "+id)
+		// Whose exclusion it was has to outlive the index.
+		db = openIndexAt(t, vault)
+		if _, _, err := memory.Import(db, nil, "", vault); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := memory.ImportLog(db, vault); err != nil {
+			t.Fatal(err)
+		}
+		got, err := PromoteDecisions(db, vault, "kestrel")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin := onlyAccepted(t, db).Pin
+		if userToo {
+			if got.Reopened != 0 || pin != memory.PinNever {
+				t.Errorf("the user's own exclusion was lifted: %+v, pin %v", got, pin)
+			}
+			continue
+		}
+		if got.Reopened != 1 || pin != memory.PinNone || !strings.Contains(PromotionReceipt(got), "recalled again") {
+			t.Errorf("still left out: %+v, pin %v, receipt %q", got, pin, PromotionReceipt(got))
+		}
+	}
+}
