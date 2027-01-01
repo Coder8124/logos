@@ -204,3 +204,22 @@ func TestTheSameFilenameInTwoWorktreesIsTwoCheckpoints(t *testing.T) {
 		t.Fatalf("want one conversation of two checkpoints, got %+v", convs)
 	}
 }
+
+// An agent answers the save reply with a checkpoint of nothing but updates,
+// and a resume that opened on it showed an empty stopping place.
+func TestResumingAConversationOpensOnWorkNotOnAnswersAboutEarlierEntries(t *testing.T) {
+	dir := t.TempDir()
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "fix checkout", State: "older", HostSession: "one", TS: 1000})
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "fix checkout", State: "half done", Next: "retry the payment", HostSession: "one", TS: 2000})
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Updates: []string{"confirm d-4f2a91"}, HostSession: "one", TS: 3000})
+	convs, err := Conversations(dir, "kestrel")
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("%d conversations (%v)", len(convs), err)
+	}
+	out := RenderConversation("kestrel", convs[0])
+	for _, want := range []string{"half done", "retry the payment", "Earlier in this conversation (1)", "1 newer checkpoint"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the resume lacks %q:\n%s", want, out)
+		}
+	}
+}

@@ -30,6 +30,7 @@ type Promotion struct {
 	Proposed   int // decisions put in the review queue as project memory
 	Superseded int // promoted decisions a later accepted one reversed
 	Closed     int // promoted decisions closed since, left out of recall
+	Reopened   int // closed ones that stand again, back in recall
 }
 
 // decided is one decision as a checkpoint recorded it, keyed and tokenised
@@ -170,13 +171,27 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 	for _, m := range mems {
 		s := st.Of(session.RefOf(session.KindDecision, m.Text))
 		if s == nil || s.Status != session.StatusClosed || m.Pin == memory.PinAlways {
+			// Closed once and standing again. Lifted only when it was a close
+			// that left it out.
+			if m.Pin == memory.PinNever && s != nil && !s.Retired() {
+				ours, err := memory.ExcludedAsClosed(db, m.ID)
+				if err == nil && ours {
+					err = memory.Unpin(db, m.ID)
+				}
+				if err != nil {
+					failed = append(failed, fmt.Errorf("could not bring memory #%d back into recall: %w", m.ID, err))
+				} else if ours {
+					m.Pin = memory.PinNone
+					done.Reopened++
+				}
+			}
 			standing = append(standing, m)
 			continue
 		}
 		if m.Pin == memory.PinNever {
 			continue
 		}
-		if err := memory.Exclude(db, m.ID); err != nil {
+		if err := memory.ExcludeClosed(db, m.ID); err != nil {
 			failed = append(failed, fmt.Errorf("could not leave closed memory #%d out of recall: %w", m.ID, err))
 			continue
 		}
@@ -505,6 +520,10 @@ func PromotionReceipt(p Promotion) string {
 	if p.Closed > 0 {
 		said = append(said, fmt.Sprintf("%d promoted %s closed, no longer recalled (`logos memory pin <id>` brings one back)",
 			p.Closed, plural(p.Closed, "decision", "decisions")))
+	}
+	if p.Reopened > 0 {
+		said = append(said, fmt.Sprintf("%d promoted %s closed earlier and standing again, recalled again",
+			p.Reopened, plural(p.Reopened, "decision", "decisions")))
 	}
 	if len(said) == 0 {
 		return ""

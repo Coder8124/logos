@@ -75,7 +75,8 @@ type Update struct {
 	Text string
 }
 
-var updateLine = regexp.MustCompile("^(?i)(confirm|replace|close|suggest keep|suggest close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
+// updateLine allows a list marker in front: agents number their updates.
+var updateLine = regexp.MustCompile("^(?i)(?:(?:\\d{1,3}[.)]|[-*+•])\\s+)?(confirm|replace|close|suggest keep|suggest close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
 
 // ParseUpdate reads one updates line. The error is for the agent that wrote
 // it, and names the form that would have worked.
@@ -280,8 +281,13 @@ func ReadStandings(vaultDir, project string, accepted map[string]bool) (Standing
 // Note says why an entry is not simply standing: what replaced it, why it was
 // closed, or what it is disputed with. "" for one that stands. It carries the
 // other entry's words because an ID is no use to a reader who cannot look it
-// up, and those are some agent's text: render it as such.
+// up, and those are some agent's text: render it as such. Control characters are
+// taken out here, because a save reply prints it straight to a terminal.
 func (st Standings) Note(s *Standing) string {
+	return noControl(st.note(s))
+}
+
+func (st Standings) note(s *Standing) string {
 	if s == nil {
 		return ""
 	}
@@ -634,14 +640,25 @@ func (s *Standing) dispute(c Checkpoint, reason string, with *Standing) {
 // hold is a session saying an entry stands, by confirming it (asked) or by
 // recording it again. For one another session retired that is a disagreement,
 // and Logos does not pick the winner: both stay in view until one is closed
-// or replaced.
+// or replaced. A session that goes back to what it replaced is saying so about
+// the replacement too, or both would stand with nothing said.
 func (st Standings) hold(s *Standing, c Checkpoint, who string, asked bool) {
 	if who != s.first && !slices.Contains(s.Held, who) {
 		s.Held = append(s.Held, who)
 	}
 	switch {
 	case s.Retired() && s.by == who:
+		now := st.Successor(s)
 		s.reopen()
+		switch {
+		case now == nil:
+		case recordedIn(*c.list(now.Ref.Kind), now.Ref):
+			// Listed side by side, so it chose neither.
+			now.dispute(c, "", s)
+			s.dispute(c, "", now)
+		default:
+			now.contend(s, c, who)
+		}
 	case s.Retired():
 		s.heldBy = who
 		other := st.ByID(s.Other)

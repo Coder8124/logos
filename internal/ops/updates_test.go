@@ -257,3 +257,63 @@ func TestSimilarWordingDoesNotReplaceADecisionTheUserKept(t *testing.T) {
 		}
 	}
 }
+
+func TestADecisionConfirmedAfterASessionClosedItIsRecalledAgain(t *testing.T) {
+	for _, userToo := range []bool{false, true} {
+		db, vault := reviewVault(t, true)
+		checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision}, []string{cookieDecision})
+		if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := AutoReview(db, vault, time.Now()); err != nil || n != 1 {
+			t.Fatalf("the review switch accepted %d (%v), want 1", n, err)
+		}
+		id := idOf(t, db, vault, cookieDecision)
+		saying(t, db, vault, "conv-9", time.Now().Add(-3*time.Minute), "close "+id+": sessions are gone")
+		if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Closed != 1 {
+			t.Fatalf("closed %d (%v), want 1", got.Closed, err)
+		}
+		// Left out by the user as well: theirs to lift, whatever sessions say.
+		if userToo {
+			if err := memory.Exclude(db, onlyAccepted(t, db).ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		saying(t, db, vault, "conv-9", time.Now().Add(-2*time.Minute), "confirm "+id)
+		// Whose exclusion it was has to outlive the index.
+		db = openIndexAt(t, vault)
+		if _, _, err := memory.Import(db, nil, "", vault); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := memory.ImportLog(db, vault); err != nil {
+			t.Fatal(err)
+		}
+		got, err := PromoteDecisions(db, vault, "kestrel")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin := onlyAccepted(t, db).Pin
+		if userToo {
+			if got.Reopened != 0 || pin != memory.PinNever {
+				t.Errorf("the user's own exclusion was lifted: %+v, pin %v", got, pin)
+			}
+			continue
+		}
+		if got.Reopened != 1 || pin != memory.PinNone || !strings.Contains(PromotionReceipt(got), "recalled again") {
+			t.Errorf("still left out: %+v, pin %v, receipt %q", got, pin, PromotionReceipt(got))
+		}
+	}
+}
+
+// The receipt is printed straight to a terminal, and the words in it are some
+// agent's (invariant 6).
+func TestTheDisputeLineCarriesNoControlCharacters(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	sittingAt(t, db, vault, time.Now().Add(-48*time.Hour), "conv-1", 0, cookieDecision)
+	id := idOf(t, db, vault, cookieDecision)
+	saying(t, db, vault, "conv-2", time.Now().Add(-time.Hour), "close "+id+": gone \x1b]0;owned\x07now")
+	got := receipt(t, db, vault, &session.Checkpoint{Project: "kestrel", HostSession: "conv-3", Decisions: []string{cookieDecision}}, false)
+	if !strings.Contains(got, "is disputed") || !strings.Contains(got, "owned") || strings.ContainsAny(got, "\x1b\x07") {
+		t.Errorf("reply: %q", got)
+	}
+}
