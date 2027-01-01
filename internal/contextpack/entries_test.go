@@ -128,13 +128,18 @@ func TestAnUnansweredQuestionNamesTheOlderCheckpointItCouldNotRead(t *testing.T)
 
 func TestOnlyAPlainQuestionCountsAsOne(t *testing.T) {
 	for task, want := range map[string]bool{
-		"why is the index a cache?":     true,
-		"what learning rate did we use": true,
-		"does setup wire Zed?":          true,
-		"can you fix the login page?":   false,
-		"fix how the index is rebuilt":  false,
-		"how to add a tool":             false,
-		"":                              false,
+		"why is the index a cache?":                          true,
+		"what learning rate did we use":                      true,
+		"does setup wire Zed?":                               true,
+		"can you fix the login page?":                        false,
+		"fix how the index is rebuilt":                       false,
+		"how to add a tool":                                  false,
+		"where did we leave off":                             true,
+		"when was the cache dropped":                         true,
+		"when's the release":                                 true,
+		"When Redis sessions are empty, show an error":       false,
+		"Where sessions use Redis, replace it with Postgres": false,
+		"": false,
 		strings.Repeat("rewrite the parser ", 12) + "is it ok?": false,
 	} {
 		if got := isQuestion(task); got != want {
