@@ -33,6 +33,14 @@ type Promotion struct {
 	Reopened   int // closed ones that stand again, back in recall
 }
 
+// Add counts another scope's pass in with this one, to report them together.
+func (p *Promotion) Add(o Promotion) {
+	p.Proposed += o.Proposed
+	p.Superseded += o.Superseded
+	p.Closed += o.Closed
+	p.Reopened += o.Reopened
+}
+
 // decided is one decision as a checkpoint recorded it, keyed and tokenised
 // once per pass rather than once per comparison.
 type decided struct {

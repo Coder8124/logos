@@ -100,3 +100,39 @@ func TestReviewListWithoutOldIsRefusedAndDoesNothing(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// The entries of a linked worktree are in the batch, so closing one has to
+// reach the memory it became there.
+func TestClosingAWorktreesDecisionTakesItOutOfRecall(t *testing.T) {
+	ix, project := oldEntries(t, 0)
+	const text = "Sessions live in cookies, because tokens cannot be revoked"
+	wt := project + "/login"
+	c := session.Checkpoint{Project: wt, Agent: "codex", Task: "login", Decisions: []string{text}, TS: time.Now().AddDate(0, 0, -30).Unix()}
+	if err := session.Commit(ix.DB, ix.Vault, &c); err != nil {
+		t.Fatal(err)
+	}
+	m := memory.Memory{Text: text, Kind: memory.Context, Project: wt, Source: memory.SourceCheckpoints, Salience: 0.7, Quarantined: true}
+	if _, err := memory.Store(ix.DB, nil, "", &m); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := memory.Pending(ix.DB)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("%d pending (%v), want 1", len(pending), err)
+	}
+	// By the review switch: what the user accepted does not wait for an answer.
+	if err := memory.AcceptAuto(ix.DB, pending[0].ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	keyboard = keysOf("c\n")
+	out := captureStdout(t, func() { err = runReviewOld(ix, false) })
+	if err != nil || !strings.Contains(out, "0 kept, 1 closed") {
+		t.Fatalf("err %v:\n%s", err, out)
+	}
+	mems, err := memory.AllInProject(ix.DB, wt)
+	if err != nil || len(mems) != 1 || mems[0].Pin != memory.PinNever {
+		t.Errorf("still recalled after the user closed it: %+v (%v)\n%s", mems, err, out)
+	}
+	if strings.Count(out, "1 promoted decision closed") != 1 {
+		t.Errorf("the reply does not say so once:\n%s", out)
+	}
+}

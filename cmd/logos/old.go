@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -74,9 +75,16 @@ func runReviewOld(ix *index.Index, list bool) error {
 
 // forgetClosed takes a decision just closed out of project memory too, where a
 // checkpoint would otherwise be the next thing to do it and recall would go on
-// giving it out until then.
+// giving it out until then. The batch holds the linked worktrees' entries too, and
+// a decision becomes a memory of the scope it was made in.
 func forgetClosed(db *sql.DB, vaultDir, project string) error {
-	promoted, err := ops.PromoteDecisions(db, vaultDir, project)
+	scopes, err := session.WithWorktrees(vaultDir, project)
+	var promoted ops.Promotion
+	for _, sc := range scopes {
+		p, perr := ops.PromoteDecisions(db, vaultDir, sc)
+		promoted.Add(p)
+		err = errors.Join(err, perr)
+	}
 	if said := ops.PromotionReceipt(promoted); said != "" {
 		fmt.Println(said)
 	}
