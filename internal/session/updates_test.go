@@ -248,3 +248,11 @@ func TestAnEntryKeepsItsIDWhicheverCheckpointRecordedItFirst(t *testing.T) {
 		t.Errorf("the ID went from %s to %s when the first checkpoint was gone", one, two)
 	}
 }
+
+func TestANumberedUpdateIsStillAnUpdate(t *testing.T) {
+	for _, line := range []string{"1. confirm d-4f2a91", "12) confirm d-4f2a91", "- confirm d-4f2a91"} {
+		if u, err := ParseUpdate(line); err != nil || u.Verb != verbConfirm || u.ID != "d-4f2a91" {
+			t.Errorf("%q read as %+v (%v)", line, u, err)
+		}
+	}
+}

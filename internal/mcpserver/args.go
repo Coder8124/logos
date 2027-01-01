@@ -247,6 +247,8 @@ var (
 	// nextRecord is where a second structured ruled-out record starts on the
 	// same line as the first.
 	nextRecord = regexp.MustCompile(`;\s*route:`)
+	// nextUpdate is where a second update starts on the same line as the first.
+	nextUpdate = regexp.MustCompile(`(?i);\s*(?:\d{1,3}[.)]\s+)?(?:confirm|replace|close)\s+[dxqp]-[0-9a-f]{6}\b`)
 	// unfinished is a line that stopped in the middle of a sentence.
 	unfinished = regexp.MustCompile(`(?i)([,:(–—]|\s-|\b(and|or|but|because|so|if|the|a|an|to|of|for|in|on|at|with|by|from|as|than|that|not|is|are))$`)
 )
@@ -293,17 +295,25 @@ func listText(k, v string) []string {
 	case "files":
 		return nonEmpty(strings.Split(strings.Join(out, ";"), ";"))
 	case "failed":
-		var records []string
-		for _, line := range out {
-			for at := nextRecord.FindStringIndex(line); at != nil; at = nextRecord.FindStringIndex(line) {
-				records = append(records, line[:at[0]])
-				line = strings.TrimSpace(line[at[0]+1:])
-			}
-			records = append(records, line)
-		}
-		out = records
+		out = cutBefore(out, nextRecord)
+	case "updates":
+		out = cutBefore(out, nextUpdate)
 	}
 	return nonEmpty(out)
+}
+
+// cutBefore splits each line at the semicolons that next matches, and at no
+// other: the text around them is prose.
+func cutBefore(lines []string, next *regexp.Regexp) []string {
+	var out []string
+	for _, line := range lines {
+		for at := next.FindStringIndex(line); at != nil; at = next.FindStringIndex(line) {
+			out = append(out, line[:at[0]])
+			line = strings.TrimSpace(line[at[0]+1:])
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // wrapped is whether line goes on with the item before it, when neither a
