@@ -267,3 +267,16 @@ func TestADecisionConfirmedAfterASessionClosedItIsRecalledAgain(t *testing.T) {
 		}
 	}
 }
+
+// The receipt is printed straight to a terminal, and the words in it are some
+// agent's (invariant 6).
+func TestTheDisputeLineCarriesNoControlCharacters(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	sittingAt(t, db, vault, time.Now().Add(-48*time.Hour), "conv-1", 0, cookieDecision)
+	id := idOf(t, db, vault, cookieDecision)
+	saying(t, db, vault, "conv-2", time.Now().Add(-time.Hour), "close "+id+": gone \x1b]0;owned\x07now")
+	got := receipt(t, db, vault, &session.Checkpoint{Project: "kestrel", HostSession: "conv-3", Decisions: []string{cookieDecision}}, false)
+	if !strings.Contains(got, "is disputed") || !strings.Contains(got, "owned") || strings.ContainsAny(got, "\x1b\x07") {
+		t.Errorf("reply: %q", got)
+	}
+}

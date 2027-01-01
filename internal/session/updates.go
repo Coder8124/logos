@@ -255,8 +255,13 @@ func ReadStandings(vaultDir, project string, accepted map[string]bool) (Standing
 // Note says why an entry is not simply standing: what replaced it, why it was
 // closed, or what it is disputed with. "" for one that stands. It carries the
 // other entry's words because an ID is no use to a reader who cannot look it
-// up, and those are some agent's text: render it as such.
+// up, and those are some agent's text: render it as such. Control characters are
+// taken out here, because a save reply prints it straight to a terminal.
 func (st Standings) Note(s *Standing) string {
+	return noControl(st.note(s))
+}
+
+func (st Standings) note(s *Standing) string {
 	if s == nil {
 		return ""
 	}
