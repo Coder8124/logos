@@ -18,9 +18,16 @@ func TestAListSentAsTextKeepsEachItemWhole(t *testing.T) {
 		{"tagged items", "decisions", "<item>a; b\n c</item><item>d</item>", []string{"a; b c", "d"}},
 		{"a JSON array", "decisions", `["a; b", "c"]`, []string{"a; b", "c"}},
 		{"wrapped bullets", "decisions", "- a long\n  line\n- b", []string{"a long line", "b"}},
+		{"a bullet wrapped without indentation", "decisions", "- a long\nline\n- b", []string{"a long line", "b"}},
+		{"a bullet wrapped before a name", "decisions", "- Keep SQLite, because\nPostgres needs a server", []string{"Keep SQLite, because Postgres needs a server"}},
+		{"an item whose bullet was left off", "decisions", "- Use SQLite\nKeep the CLI", []string{"Use SQLite", "Keep the CLI"}},
+		{"the same in an indented list", "decisions", "\n  - Use SQLite\n  Keep the CLI\n  - b\n    Wrapped", []string{"Use SQLite", "Keep the CLI", "b Wrapped"}},
 		{"a flag is not a bullet", "commands", "--no-verify was used", []string{"--no-verify was used"}},
 		{"files are still cut", "files", "a.go; b.go\nc.go", []string{"a.go", "b.go", "c.go"}},
 		{"two records on a line", "failed", "route: x | observation: y; route: z | observation: w", []string{"route: x | observation: y", "route: z | observation: w"}},
+		{"two updates on a line", "updates", "close q-81c0de: done; it held; confirm d-4f2a91", []string{"close q-81c0de: done; it held", "confirm d-4f2a91"}},
+		{"numbered updates on a line", "updates", "1. confirm d-4f2a91; 2. close q-81c0de", []string{"1. confirm d-4f2a91", "2. close q-81c0de"}},
+		{"a suggestion after an update", "updates", "confirm d-4f2a91; suggest close q-81c0de: answered", []string{"confirm d-4f2a91", "suggest close q-81c0de: answered"}},
 		{"nothing", "failed", " \n", nil},
 	} {
 		if got := argList(map[string]any{c.key: c.in}, c.key); !reflect.DeepEqual(got, c.want) {

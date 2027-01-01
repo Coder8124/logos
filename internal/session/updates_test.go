@@ -248,3 +248,38 @@ func TestAnEntryKeepsItsIDWhicheverCheckpointRecordedItFirst(t *testing.T) {
 		t.Errorf("the ID went from %s to %s when the first checkpoint was gone", one, two)
 	}
 }
+
+func TestANumberedUpdateIsStillAnUpdate(t *testing.T) {
+	for _, line := range []string{"1. confirm d-4f2a91", "12) confirm d-4f2a91", "- confirm d-4f2a91"} {
+		if u, err := ParseUpdate(line); err != nil || u.Verb != verbConfirm || u.ID != "d-4f2a91" {
+			t.Errorf("%q read as %+v (%v)", line, u, err)
+		}
+	}
+}
+
+// Agents copy their lists forward, so a sitting that replaced a decision and
+// then lists it again must not leave both standing with nothing said.
+func TestRecordingADecisionAgainAfterReplacingItNeverLeavesBothStanding(t *testing.T) {
+	a := day(1, Checkpoint{Decisions: []string{redis}})
+	b := day(2, Checkpoint{Updates: []string{"replace " + idIn(t, KindDecision, redis, a) + ": " + memory}})
+	back := day(4, Checkpoint{Decisions: []string{redis}, HostSession: b.HostSession})
+
+	// It went back to the first: its own replacement gives way.
+	st := StandingsOf([]Checkpoint{a, b, back}, nil)
+	old := stands(t, st, KindDecision, memory, StatusReplaced)
+	if now := st.Of(RefOf(KindDecision, redis)); now.Retired() || now.Status == StatusDisputed || st.Successor(old) != now {
+		t.Errorf("the decision it went back to is %s: %s", now.Status, st.Note(now))
+	}
+
+	// Somebody else holds the replacement by now, so it is a disagreement.
+	held := day(3, Checkpoint{Updates: []string{"confirm " + idIn(t, KindDecision, memory, a, b)}})
+	st = StandingsOf([]Checkpoint{a, b, held, back}, nil)
+	stands(t, st, KindDecision, redis, StatusDisputed)
+	stands(t, st, KindDecision, memory, StatusDisputed)
+
+	// Listed side by side it chose neither.
+	both := day(4, Checkpoint{Decisions: []string{redis, memory}, HostSession: b.HostSession})
+	st = StandingsOf([]Checkpoint{a, b, both}, nil)
+	stands(t, st, KindDecision, redis, StatusDisputed)
+	stands(t, st, KindDecision, memory, StatusDisputed)
+}
