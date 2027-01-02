@@ -47,13 +47,19 @@ func unquoted(s string) string {
 // splitQuote is the words inside the marks s opens with, and what the agent
 // wrote after them, which is the entry's: checked as the user's, it would make
 // words they did type look invented.
+//
+// The last mark that closes nothing else is the quote's: after `a 5" disk"`
+// the first would leave half the quote in the entry, unchecked. A mark that
+// could as well be a possessive or an inch sign, `the users'` or `5"`, is only
+// taken when there is no other and punctuation or the end follows it. With
+// none at all the closing mark is missing, and everything is the quote.
 func splitQuote(s string) (words, rest string) {
 	first, start := utf8.DecodeRuneInString(s)
 	marks := "\"“”"
 	if !strings.ContainsRune(marks, first) {
 		marks = "'‘’"
 	}
-	closed, size, depth := -1, 0, 0
+	closed, maybe, depth := -1, -1, 0
 	for i, r := range s {
 		if i == 0 || !strings.ContainsRune(marks, r) {
 			continue
@@ -68,15 +74,21 @@ func splitQuote(s string) (words, rest string) {
 			depth++
 		case depth > 0:
 			depth--
+		case (r == '"' && unicode.IsDigit(before)) || (marks[0] == '\'' && unicode.ToLower(before) == 's'):
+			if ends && !unicode.IsSpace(after) {
+				maybe = i
+			}
 		default:
-			// The last one that closes nothing else: after `a 5" disk"` the
-			// first would leave half the quote in the entry, unchecked.
-			closed, size = i, utf8.RuneLen(r)
+			closed = i
 		}
+	}
+	if closed < 0 {
+		closed = maybe
 	}
 	if closed < 0 {
 		return unquoted(s), ""
 	}
+	_, size := utf8.DecodeRuneInString(s[closed:])
 	words, rest = strings.TrimSpace(s[start:closed]), s[closed+size:]
 	if strings.Trim(rest, ".,; ") == "" {
 		return words, ""
@@ -97,6 +109,13 @@ func (c *Checkpoint) LiftQuotes() []Quote {
 		var said []string
 		for m := userWords.FindStringSubmatch(*line); m != nil; m = userWords.FindStringSubmatch(*line) {
 			words, rest := splitQuote(m[2])
+			// "confirm d-4f2a91, said today" is no update: text after an ID
+			// takes a colon, and without one the whole line would do nothing.
+			if _, err := ParseUpdate(m[1]); err == nil && rest != "" {
+				if _, err := ParseUpdate(m[1] + rest); err != nil {
+					rest = ": " + strings.TrimLeft(rest, ".,; ")
+				}
+			}
 			*line = m[1] + rest + m[3]
 			said = append(said, words)
 		}

@@ -119,11 +119,36 @@ func TestOnlyWhatIsInsideTheMarksIsTheUsersWords(t *testing.T) {
 		`Keep SQLite | user: "the "small" server is out" as of today`:     {"Keep SQLite as of today", `the "small" server is out`},
 		`Keep SQLite | user: 'don't add the users' server', they said`:    {"Keep SQLite, they said", "don't add the users' server"},
 		`Keep SQLite | user: "a 5" disk is not a server", as they put it`: {"Keep SQLite, as they put it", `a 5" disk is not a server`},
+		`Keep SQLite | user: "no servers, ever" because it ships`:         {"Keep SQLite because it ships", "no servers, ever"},
+		`Keep SQLite | user: "use port 5", not "a small server"`:          {`Keep SQLite, not "a small server"`, "use port 5"},
+		// A mark that only the entry's own words end in is not the quote's.
+		`Keep SQLite | user: 'no servers, ever', it's the users' choice`: {"Keep SQLite, it's the users' choice", "no servers, ever"},
+		`Keep SQLite | user: "no servers, ever", fits a 5" disk`:         {`Keep SQLite, fits a 5" disk`, "no servers, ever"},
+		// No closing mark: all of it is the quote, or the end of it would stay
+		// in the entry with nobody having checked it.
+		`Keep SQLite | user: 'keep the clients' budget out of this`: {"Keep SQLite", "keep the clients' budget out of this"},
+		`Keep SQLite | user: "a 5" disk is not a server`:            {"Keep SQLite", `a 5" disk is not a server`},
 	} {
 		c := &Checkpoint{Failed: []string{line}}
 		got := c.LiftQuotes()
 		if len(got) != 1 || got[0].Text != want[1] || c.Failed[0] != want[0] {
 			t.Errorf("%s: got %q, left %q", line, got, c.Failed[0])
+		}
+	}
+}
+
+func TestAnUpdateWithWordsAfterItsQuoteStillAnswersForItsEntry(t *testing.T) {
+	for line, want := range map[string]string{
+		`confirm d-4f2a91 | user: "yes, keep doing that", said today`:         "confirm d-4f2a91: said today",
+		`close q-4f2a91 | user: "drop it" (said twice)`:                       "close q-4f2a91: (said twice)",
+		`close q-4f2a91: answered | user: "port 80", said today`:              "close q-4f2a91: answered, said today",
+		`replace d-4f2a91: Use bolt | user: "swap redis for bolt", as agreed`: "replace d-4f2a91: Use bolt, as agreed",
+		// No new wording: what follows the quote is not it.
+		`replace d-4f2a91 | user: "swap redis for bolt", as agreed`: "replace d-4f2a91, as agreed",
+	} {
+		c := &Checkpoint{Updates: []string{line}}
+		if got := c.LiftQuotes(); len(got) != 1 || c.Updates[0] != want {
+			t.Errorf("%s: got %q, left %q, want %q", line, got, c.Updates[0], want)
 		}
 	}
 }
