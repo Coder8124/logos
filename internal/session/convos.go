@@ -235,7 +235,7 @@ func noControl(s string) string {
 // project know", and its memories and other open work are why a narrowed
 // resume was asked for in the first place: someone with three conversations
 // in flight wants this one's stopping place without the other two mixed in.
-func RenderConversation(projectName string, c Conversation) string {
+func RenderConversation(projectName string, c Conversation, st Standings) string {
 	var b strings.Builder
 	// Where work stopped, not a later checkpoint that only answers for earlier
 	// entries: that one has no state and no next step to open with.
@@ -266,7 +266,6 @@ func RenderConversation(projectName string, c Conversation) string {
 	}
 	// A later checkpoint that only answers for earlier entries is not the one
 	// shown, and a decision it replaced would read here as the current one.
-	st := StandingsOf(c.Chain, nil)
 	list := func(label string, kind EntryKind, items []string) {
 		if len(items) == 0 {
 			return
