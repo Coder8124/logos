@@ -176,7 +176,7 @@ func startsSentence(before string) bool {
 	}
 	last, _ := utf8.DecodeLastRuneInString(said)
 	// The space matters: the "." in "v1.5" ends nothing.
-	return strings.ContainsRune(sentenceEnds, last) && (len(said) < len(before) || last > unicode.MaxASCII)
+	return strings.ContainsRune(sentenceEnds, last) && (len(said) < len(before) || last > unicode.MaxASCII) && !trailsOff(said)
 }
 
 func endsSentence(quoted, after string) bool {
@@ -184,6 +184,35 @@ func endsSentence(quoted, after string) bool {
 	if rest == "" {
 		return true
 	}
-	last, _ := utf8.DecodeLastRuneInString(quoted + after[:len(after)-len(rest)])
-	return strings.ContainsRune(sentenceEnds, last) && (rest[0] == ' ' || last > unicode.MaxASCII)
+	said := quoted + after[:len(after)-len(rest)]
+	last, _ := utf8.DecodeLastRuneInString(said)
+	return strings.ContainsRune(sentenceEnds, last) && (rest[0] == ' ' || last > unicode.MaxASCII) && !trailsOff(said)
+}
+
+// shortened are words written with a full stop that does not end a sentence.
+// "no." is left out: it ends one far more often than it means "number".
+var shortened = map[string]bool{"vs": true, "etc": true, "approx": true, "incl": true, "esp": true,
+	"cf": true, "eg": true, "ie": true, "mr": true, "mrs": true, "ms": true, "dr": true, "st": true}
+
+// trailsOff is whether the full stop said ends with is an abbreviation's or an
+// ellipsis's: "never add a server, e.g. use Redis" cut there reads as the
+// opposite. A cut shown where there was none costs nothing.
+func trailsOff(said string) bool {
+	word, dotted := strings.CutSuffix(said, ".")
+	if !dotted {
+		return false
+	}
+	if strings.HasSuffix(word, ".") {
+		return true
+	}
+	word = strings.TrimLeft(word[strings.LastIndex(word, " ")+1:], `("'`)
+	if shortened[strings.ToLower(word)] {
+		return true
+	}
+	for _, part := range strings.Split(word, ".") {
+		if r, size := utf8.DecodeRuneInString(part); size != len(part) || !unicode.IsLetter(r) {
+			return false
+		}
+	}
+	return true
 }

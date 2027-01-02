@@ -151,3 +151,24 @@ func TestAQuoteOnAVerifiedLineIsCheckedAndNeverLeftAsIfItWere(t *testing.T) {
 		t.Errorf("words %q, doubted %q", c.Words, c.Doubted)
 	}
 }
+
+func TestAQuoteCutAfterAnAbbreviationShowsTheCut(t *testing.T) {
+	conversation(t, nil, user("never add a server, e.g. use Redis for the cache"),
+		user("do not pick anything hosted, i.e. Postgres on a box"),
+		user("I am not sure... drop the billing table"),
+		user("Plan 9 vs. the small binary we ship"),
+		user("1. keep the command line tool. Then write docs"))
+	for quote, want := range map[string]string{
+		"use Redis for the cache":     "…use Redis for the cache",
+		"never add a server, e.g.":    "never add a server, e.g.…",
+		"Postgres on a box":           "…Postgres on a box",
+		"drop the billing table":      "…drop the billing table",
+		"the small binary we ship":    "…the small binary we ship",
+		"keep the command line tool.": "keep the command line tool.",
+	} {
+		c := checked(t, `Keep SQLite | user: "`+quote+`"`)
+		if len(c.Words) != 1 || !strings.HasSuffix(c.Words[0], ": "+want) {
+			t.Errorf("%q: words %q, doubted %q; want %q", quote, c.Words, c.Doubted, want)
+		}
+	}
+}
