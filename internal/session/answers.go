@@ -110,14 +110,14 @@ func (st Standings) Answer(a Answer) {
 	s.Suggested, s.SuggestedBy, s.SuggestedWhy = "", "", ""
 	if a.Verdict == AnswerKept {
 		if s.Ref.Kind == KindDecision || s.Ref.Kind == KindDeadEnd {
-			s.Accepted, s.Kept = true, true
+			s.Accepted = true
 		} else if !slices.Contains(s.Held, userSitting) {
 			s.Held = append(s.Held, userSitting)
 		}
 		s.reopen()
 		return
 	}
-	s.Accepted, s.Kept = false, false
+	s.Accepted = false
 	s.retire(StatusClosed, Checkpoint{TS: a.TS}, userSitting, "", nil)
 	// What it was disputed with has nothing left to argue with.
 	for _, o := range st.order {

@@ -241,10 +241,10 @@ func renderLedger(scope string, scopes []scoped, st session.Standings, a *gitsta
 	// What the short page has to know that the standings do not say.
 	gone, notes := map[session.EntryRef]bool{}, map[session.EntryRef]string{}
 
-	// Decisions: grouped and matched exactly as PromoteDecisions groups and
-	// supersedes them, over the same newest DecisionWindow checkpoints it
-	// reads. The whole history gives a decision different first and last
-	// times, and so a different verdict: a replacement once said long before
+	// Decisions: grouped exactly as PromoteDecisions groups them, over the
+	// same newest DecisionWindow checkpoints it reads. The whole history gives
+	// a decision different first and last times, and so a different verdict: a
+	// replacement once said long before
 	// the window reads as a neighbour here and a reversal there. Only a
 	// decision promote cannot see, one with no checkpoint in the window, is
 	// judged on the whole history.

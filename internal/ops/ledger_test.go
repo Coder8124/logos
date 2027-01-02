@@ -479,7 +479,7 @@ func TestTheLedgerJudgesAReversalOverTheSameCheckpointsPromoteReads(t *testing.T
 	}
 	text := readLedger(t, vault, l)
 	if !strings.Contains(maybeReplaced(text, cookieDecision), jwtDecision) {
-		t.Errorf("the decision promote supersedes inside its window is not marked in the ledger:\n%s", text)
+		t.Errorf("the decision a later one is worded like, inside promote's window, is not marked in the ledger:\n%s", text)
 	}
 }
 

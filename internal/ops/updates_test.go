@@ -222,7 +222,7 @@ func TestASuggestionIsReportedAsOneAndNotAsAnUpdate(t *testing.T) {
 	}
 }
 
-func TestSimilarWordingDoesNotReplaceADecisionTheUserKept(t *testing.T) {
+func TestSimilarWordingReplacesNoDecisionWhetherTheUserKeptItOrNot(t *testing.T) {
 	for kept := range 3 { // neither, the first, both
 		db, vault := reviewVault(t, true)
 		checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision}, []string{cookieDecision})
@@ -252,8 +252,8 @@ func TestSimilarWordingDoesNotReplaceADecisionTheUserKept(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []int{1, 0, 0}[kept]; got.Superseded != want {
-			t.Errorf("%d kept: %d replaced, want %d", kept, got.Superseded, want)
+		if got.Superseded != 0 {
+			t.Errorf("%d kept: %d replaced, want none", kept, got.Superseded)
 		}
 	}
 }
