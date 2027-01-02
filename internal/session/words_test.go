@@ -109,3 +109,21 @@ func TestEveryQuoteInAnEntryComesOffIt(t *testing.T) {
 		t.Errorf("got %q, left %q", got, c.Decisions[0])
 	}
 }
+
+func TestOnlyWhatIsInsideTheMarksIsTheUsersWords(t *testing.T) {
+	for line, want := range map[string][2]string{
+		`Keep SQLite | user: "no servers, ever", because it ships`:        {"Keep SQLite, because it ships", "no servers, ever"},
+		`Keep SQLite | user: “no servers, ever” (said twice)`:             {"Keep SQLite (said twice)", "no servers, ever"},
+		`Keep SQLite | user: "no servers"and it ships | scope: local`:     {"Keep SQLite and it ships | scope: local", "no servers"},
+		`Keep SQLite | user: "no servers, ever", not "a small server"`:    {`Keep SQLite, not "a small server"`, "no servers, ever"},
+		`Keep SQLite | user: "the "small" server is out" as of today`:     {"Keep SQLite as of today", `the "small" server is out`},
+		`Keep SQLite | user: 'don't add the users' server', they said`:    {"Keep SQLite, they said", "don't add the users' server"},
+		`Keep SQLite | user: "a 5" disk is not a server", as they put it`: {"Keep SQLite, as they put it", `a 5" disk is not a server`},
+	} {
+		c := &Checkpoint{Failed: []string{line}}
+		got := c.LiftQuotes()
+		if len(got) != 1 || got[0].Text != want[1] || c.Failed[0] != want[0] {
+			t.Errorf("%s: got %q, left %q", line, got, c.Failed[0])
+		}
+	}
+}

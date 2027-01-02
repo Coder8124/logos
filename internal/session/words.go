@@ -3,6 +3,7 @@ package session
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Coder8124/logos/internal/secret"
@@ -43,6 +44,49 @@ func unquoted(s string) string {
 	return s
 }
 
+// splitQuote is the words inside the marks s opens with, and what the agent
+// wrote after them, which is the entry's: checked as the user's, it would make
+// words they did type look invented.
+func splitQuote(s string) (words, rest string) {
+	first, start := utf8.DecodeRuneInString(s)
+	marks := "\"“”"
+	if !strings.ContainsRune(marks, first) {
+		marks = "'‘’"
+	}
+	closed, size, depth := -1, 0, 0
+	for i, r := range s {
+		if i == 0 || !strings.ContainsRune(marks, r) {
+			continue
+		}
+		before, _ := utf8.DecodeLastRuneInString(s[:i])
+		after, _ := utf8.DecodeRuneInString(s[i+utf8.RuneLen(r):])
+		ends := i+utf8.RuneLen(r) == len(s) || unicode.IsSpace(after) || strings.ContainsRune(".,;:", after)
+		switch {
+		case marks[0] == '\'' && unicode.IsLetter(before) && unicode.IsLetter(after):
+			// An apostrophe.
+		case r == '“' || r == '‘' || (r != '”' && (unicode.IsSpace(before) || before == '(') && !ends):
+			depth++
+		case depth > 0:
+			depth--
+		default:
+			// The last one that closes nothing else: after `a 5" disk"` the
+			// first would leave half the quote in the entry, unchecked.
+			closed, size = i, utf8.RuneLen(r)
+		}
+	}
+	if closed < 0 {
+		return unquoted(s), ""
+	}
+	words, rest = strings.TrimSpace(s[start:closed]), s[closed+size:]
+	if strings.Trim(rest, ".,; ") == "" {
+		return words, ""
+	}
+	if r, _ := utf8.DecodeRuneInString(rest); unicode.IsLetter(r) || unicode.IsDigit(r) {
+		rest = " " + rest
+	}
+	return words, rest
+}
+
 // LiftQuotes takes the quotes off the ends of c's entries and updates, and
 // returns them. They come off whether or not they turn out to be the user's:
 // an entry is identified by its words, and one recorded again without its
@@ -52,8 +96,9 @@ func (c *Checkpoint) LiftQuotes() []Quote {
 	lift := func(line *string, id func(string) string) {
 		var said []string
 		for m := userWords.FindStringSubmatch(*line); m != nil; m = userWords.FindStringSubmatch(*line) {
-			*line = m[1] + m[3]
-			said = append(said, unquoted(m[2]))
+			words, rest := splitQuote(m[2])
+			*line = m[1] + rest + m[3]
+			said = append(said, words)
 		}
 		// As Commit will write it: masking a token changes the words, and so
 		// the ID. After the last quote is off, for the same reason.
