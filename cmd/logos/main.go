@@ -17,6 +17,7 @@ import (
 	"github.com/Coder8124/logos/internal/router"
 	"github.com/Coder8124/logos/internal/selfupdate"
 	"github.com/Coder8124/logos/internal/setup"
+	"github.com/Coder8124/logos/internal/text"
 	"github.com/Coder8124/logos/internal/vault"
 )
 
@@ -517,12 +518,10 @@ func openEvents() (*index.Index, error) {
 	return openIndex()
 }
 
+// truncate cuts by characters, not bytes: half a character makes the whole
+// line invalid UTF-8, and a script reading the output fails on it.
 func truncate(s string, n int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) > n {
-		return s[:n] + "…"
-	}
-	return s
+	return text.Ellipsize(strings.ReplaceAll(s, "\n", " "), n)
 }
 
 func keyCmd(args []string) error {
