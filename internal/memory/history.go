@@ -345,32 +345,38 @@ func AcceptedSince(db *sql.DB, since int64, project string) (byHand, auto int, e
 
 // A Replaced is what became of a memory another one replaced.
 type Replaced struct {
-	ID       int64 // the memory at the end of however many replacements
-	Accepted bool  // a person accepted one of those replaced on the way
+	ID       int64    // the memory at the end of however many replacements
+	Accepted bool     // a person accepted one of those on the way, or the last
+	Texts    []string // what each of them said, the last one too
 }
 
 // ReplacedTexts is every text in project that the timeline records as replaced,
 // with what it was replaced by. From the timeline and not superseded_by: a
-// replaced memory is in no file, so a rebuilt index has its log lines only.
+// replaced memory is in no file, so a rebuilt index has its log lines only, and
+// a forgotten one is in neither.
 func ReplacedTexts(db *sql.DB, project string) (map[string]Replaced, error) {
 	rows, err := db.Query(`SELECT mem_id, event, detail, ref_id FROM memory_log
-		 WHERE project = ? AND event IN (?, ?) ORDER BY ts, id`, project, EvSuperseded, EvAccepted)
+		 WHERE project = ? AND event IN (?, ?, ?, ?, ?, ?) ORDER BY ts, id`, project,
+		EvSuperseded, EvAccepted, EvAutoAccepted, EvCreated, EvQuarantined, EvForgotten)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	next, accepted, last := map[int64]int64{}, map[int64]bool{}, map[string]int64{}
+	said := map[int64]string{}
 	for rows.Next() {
 		var id, ref int64
 		var event, text string
 		if err := rows.Scan(&id, &event, &text, &ref); err != nil {
 			return nil, err
 		}
-		if event == EvAccepted {
+		said[id] = text
+		switch event {
+		case EvAccepted:
 			accepted[id] = true
-			continue
+		case EvSuperseded:
+			next[id], last[text] = ref, id
 		}
-		next[id], last[text] = ref, id
 	}
 	out := map[string]Replaced{}
 	for text, id := range last {
@@ -379,7 +385,9 @@ func ReplacedTexts(db *sql.DB, project string) (map[string]Replaced, error) {
 		for seen := map[int64]bool{}; next[r.ID] != 0 && !seen[r.ID]; r.ID = next[r.ID] {
 			seen[r.ID] = true
 			r.Accepted = r.Accepted || accepted[r.ID]
+			r.Texts = append(r.Texts, said[next[r.ID]])
 		}
+		r.Accepted = r.Accepted || accepted[r.ID]
 		out[text] = r
 	}
 	return out, rows.Err()

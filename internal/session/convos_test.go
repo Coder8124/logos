@@ -223,3 +223,22 @@ func TestResumingAConversationOpensOnWorkNotOnAnswersAboutEarlierEntries(t *test
 		}
 	}
 }
+
+func TestResumingAConversationSaysWhatItsNewerCheckpointsRetired(t *testing.T) {
+	dir := t.TempDir()
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "fix checkout", State: "half done",
+		Decisions: []string{"Keep sessions in Redis", "Ship weekly"}, HostSession: "one", TS: 1000})
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", HostSession: "one", TS: 2000,
+		Updates: []string{"replace " + entryID(RefOf(KindDecision, "Keep sessions in Redis")) + ": Keep sessions in memory"}})
+	convs, err := Conversations(dir, "kestrel")
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("%d conversations (%v)", len(convs), err)
+	}
+	out := RenderConversation("kestrel", convs[0])
+	if !strings.Contains(out, "- Keep sessions in Redis — replaced by ") || !strings.Contains(out, "Keep sessions in memory") {
+		t.Errorf("a decision replaced since reads as current:\n%s", out)
+	}
+	if !strings.Contains(out, "- Ship weekly\n") {
+		t.Errorf("a decision nothing changed is marked:\n%s", out)
+	}
+}
