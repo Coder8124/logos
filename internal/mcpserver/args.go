@@ -248,7 +248,7 @@ var (
 	// same line as the first.
 	nextRecord = regexp.MustCompile(`;\s*route:`)
 	// unfinished is a line that stopped in the middle of a sentence.
-	unfinished = regexp.MustCompile(`(?i)([,:(–—]|\s-|\b(and|or|but|because|so|if|the|a|an|to|of|for|in|on|at|with|by|from|as|than|that|not|is|are))$`)
+	unfinished = regexp.MustCompile(`(?i)([,:(–—]|\s-|\b(and|or|but|because|so|if|the|a|an|to|of|for|in|on|at|with|by|from|as|than|that|not|is|are|was|were|be|has|have|will|would|should|must|into|onto|via|per|through|between|against|about|without|when|where|while|whether|which|whose|until|unless|its|their|our|your))$`)
 )
 
 // listText reads a list an agent sent as one string: a JSON array, items in
@@ -312,7 +312,13 @@ func listText(k, v string) []string {
 // confirmed, replaced and searched as one from then on.
 func wrapped(before, line string) bool {
 	first, _ := utf8.DecodeRuneInString(line)
-	return unicode.IsLower(first) || unfinished.MatchString(before)
+	if unicode.IsLower(first) || unfinished.MatchString(before) {
+		return true
+	}
+	// A path in backticks, a number or a bracket is not how an item usually
+	// opens, so it goes on with a line that did not end.
+	last, _ := utf8.DecodeLastRuneInString(before)
+	return !unicode.IsLetter(first) && !strings.ContainsRune(".!?", last)
 }
 
 func nonEmpty(items []string) []string {
