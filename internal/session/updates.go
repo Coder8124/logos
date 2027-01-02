@@ -597,11 +597,13 @@ func (st Standings) hold(s *Standing, c Checkpoint, who string, asked bool) {
 	switch {
 	case s.Retired() && s.by == who:
 		now := st.Successor(s)
+		shared := now != nil && st.answersForAnother(now, s)
 		s.reopen()
 		switch {
 		case now == nil:
-		case recordedIn(*c.list(now.Ref.Kind), now.Ref):
-			// Listed side by side, so it chose neither.
+		case shared || recordedIn(*c.list(now.Ref.Kind), now.Ref):
+			// Listed side by side, so it chose neither. Or the replacement stands
+			// for another entry too, which would read as replaced by this one.
 			now.dispute(c, "", s)
 			s.dispute(c, "", now)
 		default:
@@ -617,4 +619,16 @@ func (st Standings) hold(s *Standing, c Checkpoint, who string, asked bool) {
 	case s.Status == StatusDisputed && s.Other == "" && asked && who != s.heldBy:
 		s.reopen()
 	}
+}
+
+// answersForAnother is whether now stands in the place of, or is disputed by,
+// an entry that is not one s was replaced through.
+func (st Standings) answersForAnother(now, s *Standing) bool {
+	through := map[*Standing]bool{now: true}
+	for e := s; e != nil && !through[e]; e = st.ByID(e.Other) {
+		through[e] = true
+	}
+	return slices.ContainsFunc(st.order, func(e *Standing) bool {
+		return !through[e] && (e.Other == now.ID || st.Successor(e) == now)
+	})
 }
