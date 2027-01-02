@@ -2,6 +2,7 @@ package session
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -127,7 +128,10 @@ func TestOnlyWhatIsInsideTheMarksIsTheUsersWords(t *testing.T) {
 		// Nor is there another: a number or a plural is how the quote ended.
 		`Keep the port | user: "use port 5432" because the proxy expects it`: {"Keep the port because the proxy expects it", "use port 5432"},
 		`Keep SQLite | user: 'no more servers' because it ships`:             {"Keep SQLite because it ships", "no more servers"},
-		`Keep SQLite | user: "a 5" disk on port 5432" because it ships`:      {"Keep SQLite because it ships", `a 5" disk on port 5432`},
+		// Several such marks could each be the end. All of it is the quote, and
+		// so not confirmed: a wrong guess puts the agent's words in the user's mouth.
+		`Keep SQLite | user: "a 5" disk on port 5432" because it ships`:          {"Keep SQLite", `a 5" disk on port 5432" because it ships`},
+		`Keep SQLite | user: 'no more servers' because the users' laptops sleep`: {"Keep SQLite", `no more servers' because the users' laptops sleep`},
 		// No closing mark: all of it is the quote, or the end of it would stay
 		// in the entry with nobody having checked it.
 		`Keep SQLite | user: "keep the budget out of this`: {"Keep SQLite", "keep the budget out of this"},
@@ -148,13 +152,28 @@ func TestAnUpdateWithWordsAfterItsQuoteStillAnswersForItsEntry(t *testing.T) {
 		`replace d-4f2a91: Use bolt | user: "swap redis for bolt", as agreed`: "replace d-4f2a91: Use bolt, as agreed",
 		// No new wording: what follows the quote is not it.
 		`replace d-4f2a91 | user: "swap redis for bolt", as agreed`: "replace d-4f2a91, as agreed",
-		// A second update is not the first one's reason: left as it is, the
-		// reply says the line could not be read.
-		`confirm d-4f2a91 | user: "yes, keep doing that"; close q-4f2a91: answered`: "confirm d-4f2a91; close q-4f2a91: answered",
 	} {
 		c := &Checkpoint{Updates: []string{line}}
 		if got := c.LiftQuotes(); len(got) != 1 || c.Updates[0] != want {
 			t.Errorf("%s: got %q, left %q, want %q", line, got, c.Updates[0], want)
+		}
+	}
+}
+
+func TestASecondUpdateAfterAQuoteIsAnUpdateOfItsOwn(t *testing.T) {
+	for line, want := range map[string][]string{
+		`confirm d-4f2a91 | user: "yes, keep doing that"; close q-4f2a91: answered`:          {"confirm d-4f2a91", "close q-4f2a91: answered"},
+		`replace d-4f2a91: Use bolt | user: "swap redis for bolt"; close q-4f2a91: answered`: {"replace d-4f2a91: Use bolt", "close q-4f2a91: answered"},
+		"confirm d-4f2a91 | user: \"yes\"\n2. close `q-4f2a91`: answered":                    {"confirm d-4f2a91", "2. close `q-4f2a91`: answered"},
+		`confirm d-4f2a91 | user: "yes"; close q-4f2a91: answered | user: "port 80"`:         {"confirm d-4f2a91", "close q-4f2a91: answered"},
+	} {
+		c := &Checkpoint{Updates: []string{line, "confirm x-4f2a91"}}
+		got := c.LiftQuotes()
+		if !slices.Equal(c.Updates, append(want, "confirm x-4f2a91")) {
+			t.Errorf("%s: left %q, want %q first", line, c.Updates, want)
+		}
+		if len(got) == 0 || got[0].ID == "" {
+			t.Errorf("%s: got %q, want the quote kept with its entry", line, got)
 		}
 	}
 }

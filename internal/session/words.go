@@ -2,6 +2,7 @@ package session
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -30,7 +31,7 @@ type Quote struct {
 var userWords = regexp.MustCompile(`(?is)^(.*?\S)\s*\|\s*user:\s*(["“”'‘’].*?)(\s*\|\s*[a-z_]+:.*)?$`)
 
 // opensUpdate is a line that starts as an update, whatever follows the ID.
-var opensUpdate = regexp.MustCompile(`(?i)^(confirm|replace|close|suggest keep|suggest close)\s+[dxqp]-[0-9a-f]{6}\b`)
+var opensUpdate = regexp.MustCompile(updateHead + `\b`)
 
 const quoteMarks = "\"“”'‘’"
 
@@ -56,15 +57,16 @@ func unquoted(s string) string {
 // could as well be a possessive or an inch sign, `the users'` or `5"`, is only
 // taken when there is no other, one that punctuation or the end follows before
 // one that a word does: agents close their quotes far more often than they
-// forget to. With none at all the closing mark is missing, and everything is
-// the quote.
+// forget to. With none at all the closing mark is missing, and with several
+// that a word follows any could be it: everything is the quote then, which
+// leaves it unconfirmed instead of guessed at.
 func splitQuote(s string) (words, rest string) {
 	first, start := utf8.DecodeRuneInString(s)
 	marks := "\"“”"
 	if !strings.ContainsRune(marks, first) {
 		marks = "'‘’"
 	}
-	closed, maybe, loose, depth := -1, -1, -1, 0
+	closed, maybe, loose, looseMarks, depth := -1, -1, -1, 0, 0
 	for i, r := range s {
 		if i == 0 || !strings.ContainsRune(marks, r) {
 			continue
@@ -84,6 +86,7 @@ func splitQuote(s string) (words, rest string) {
 				maybe = i
 			} else if ends {
 				loose = i
+				looseMarks++
 			}
 		default:
 			closed = i
@@ -92,7 +95,7 @@ func splitQuote(s string) (words, rest string) {
 	if closed < 0 {
 		closed = maybe
 	}
-	if closed < 0 {
+	if closed < 0 && looseMarks == 1 {
 		closed = loose
 	}
 	if closed < 0 {
@@ -115,18 +118,21 @@ func splitQuote(s string) (words, rest string) {
 // quote has to be the same entry.
 func (c *Checkpoint) LiftQuotes() []Quote {
 	var out []Quote
-	lift := func(line *string, id func(string) string) {
+	// next is where a second update on the line goes; nil for an entry.
+	lift := func(line *string, next *[]string, id func(string) string) {
 		var said []string
 		for m := userWords.FindStringSubmatch(*line); m != nil; m = userWords.FindStringSubmatch(*line) {
 			words, rest := splitQuote(m[2])
+			after := strings.TrimLeft(rest, ".,; \n\t")
+			if next != nil && opensUpdate.MatchString(after) {
+				*next = append(*next, after+m[3])
+				rest, m[3] = "", ""
+			}
 			// "confirm d-4f2a91, said today" is no update: text after an ID
 			// takes a colon, and without one the whole line would do nothing.
-			// Another update after it is not that text, and is left for the
-			// reply to say the line could not be read.
 			if _, err := ParseUpdate(m[1]); err == nil && rest != "" {
-				said := strings.TrimLeft(rest, ".,; ")
-				if _, err := ParseUpdate(m[1] + rest); err != nil && !opensUpdate.MatchString(said) {
-					rest = ": " + said
+				if _, err := ParseUpdate(m[1] + rest); err != nil {
+					rest = ": " + after
 				}
 			}
 			*line = m[1] + rest + m[3]
@@ -141,16 +147,17 @@ func (c *Checkpoint) LiftQuotes() []Quote {
 	}
 	for _, k := range []EntryKind{KindDecision, KindDeadEnd, KindQuestion, KindProblem} {
 		for i := range *c.list(k) {
-			lift(&(*c.list(k))[i], func(s string) string { return entryID(RefOf(k, s)) })
+			lift(&(*c.list(k))[i], nil, func(s string) string { return entryID(RefOf(k, s)) })
 		}
 	}
 	// A verified line has no ID, so nothing can be kept beside it. Its quote
 	// still comes off, or it would sit there as if somebody had checked it.
 	for i := range c.Verified {
-		lift(&c.Verified[i], func(string) string { return "" })
+		lift(&c.Verified[i], nil, func(string) string { return "" })
 	}
-	for i := range c.Updates {
-		lift(&c.Updates[i], func(s string) string {
+	for i := 0; i < len(c.Updates); i++ {
+		var next []string
+		lift(&c.Updates[i], &next, func(s string) string {
 			u, err := ParseUpdate(s)
 			switch {
 			case err != nil:
@@ -161,6 +168,8 @@ func (c *Checkpoint) LiftQuotes() []Quote {
 			}
 			return u.ID
 		})
+		// Inserted, so the loop takes the quotes off it as well.
+		c.Updates = slices.Insert(c.Updates, i+1, next...)
 	}
 	return out
 }

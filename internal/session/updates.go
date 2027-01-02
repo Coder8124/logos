@@ -75,8 +75,10 @@ type Update struct {
 	Text string
 }
 
-// updateLine allows a list marker in front: agents number their updates.
-var updateLine = regexp.MustCompile("^(?i)(?:(?:\\d{1,3}[.)]|[-*+•])\\s+)?(confirm|replace|close|suggest keep|suggest close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
+// updateHead allows a list marker in front: agents number their updates.
+const updateHead = "^(?i)(?:(?:\\d{1,3}[.)]|[-*+•])\\s+)?(confirm|replace|close|suggest keep|suggest close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})"
+
+var updateLine = regexp.MustCompile(updateHead + "[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
 
 // ParseUpdate reads one updates line. The error is for the agent that wrote
 // it, and names the form that would have worked.
