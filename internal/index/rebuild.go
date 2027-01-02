@@ -44,6 +44,7 @@ var RebuildPaths = map[string]string{
 	// vault, and ruling_shown is deliberately per-session: forgetting it means
 	// a warning is shown once more, never that a ruling is lost.
 	"ruling_vectors": "cache: embeddings of failed entries, recomputed on the next before_you_try",
+	"entry_vectors":  "cache: embeddings of recorded entries, recomputed by the next recall or context that has a model",
 	"ruling_files":   "cache: the files each failed entry names, re-read from sessions/ checkpoints by its next lookup",
 	"ruling_shown":   "cache: which rulings this session already showed",
 

@@ -132,7 +132,7 @@ func (s *Session) recall(query string, k int, projectArg string, allProjects, co
 	r, err := ops.Recall(s.DB, ops.RecallQuery{
 		Query: query, Limit: k, Project: project,
 		Embed: s.embed, Model: s.embedModel, Shell: s.shell(),
-		Dir: s.repoHere(project), Compact: compact,
+		Dir: s.repoHere(project), Compact: compact, Vault: s.vault,
 	})
 	if err != nil {
 		return "", err
@@ -145,7 +145,7 @@ func (s *Session) recall(query string, k int, projectArg string, allProjects, co
 		// one of those is true. resolveProject accepts any string, so the
 		// check has to be here.
 		ifEmpty = fmt.Sprintf("No relevant memories in %s. Pass all_projects to search every project.", project)
-		if len(r.Memories) == 0 && !s.projectExists(project) {
+		if r.Empty() && !s.projectExists(project) {
 			ifEmpty = fmt.Sprintf("No project named %s in this vault%s", untrusted.Inline(project), s.knownProjectsSentence())
 		}
 	}

@@ -30,8 +30,12 @@ type Request struct {
 // Recall answers "what do you know about X"; this answers "give me what I need
 // to do X", which is not a longer version of the same question.
 func (b *Logos) Context(req Request) (*Context, error) {
+	return b.context(req, true)
+}
+
+func (b *Logos) context(req Request, entries bool) (*Context, error) {
 	pack, err := contextpack.Build(b.ix, b.embed, b.embedModel, contextpack.Request{
-		Task: req.Task, Hint: req.Project, Budget: req.Budget,
+		Task: req.Task, Hint: req.Project, Budget: req.Budget, Entries: entries,
 	})
 	if err != nil {
 		return nil, err
@@ -39,12 +43,12 @@ func (b *Logos) Context(req Request) (*Context, error) {
 	return &pack, nil
 }
 
-// Resume picks up a project where the last agent left off. Equivalent to
-// Context with a continuation task, and named separately because that is how
-// people think about it.
+// Resume picks up a project where the last agent left off. It is Context with a
+// continuation task and without the search for single recorded matches, and named
+// separately because that is how people think about it.
 func (b *Logos) Resume(project string) (*Context, error) {
 	if strings.TrimSpace(project) == "" {
 		return nil, fmt.Errorf("resume needs a project")
 	}
-	return b.Context(Request{Task: "resume work on " + project, Project: project})
+	return b.context(Request{Task: "resume work on " + project, Project: project}, false)
 }

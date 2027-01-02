@@ -670,6 +670,24 @@ func SkippedAhead(vaultDir, project string, shown *Checkpoint) []string {
 	return out
 }
 
+// Skipped names the checkpoint files in a project's scope that are not among
+// read, the full History of it: the ones it passed over because they are empty
+// or could not be read. A search that found nothing has to name them, or "not
+// recorded" is a claim about files nobody opened.
+func Skipped(vaultDir, project string, read []Checkpoint) []string {
+	had := make(map[string]bool, len(read))
+	for _, c := range read {
+		had[c.Slug+".md"] = true
+	}
+	var out []string
+	for _, f := range SkippedAhead(vaultDir, project, nil) {
+		if !had[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // ByHostSession returns every checkpoint anywhere in the vault that carries
 // the given host session id, oldest first — the whole follows chain one
 // conversation produced, however many times it checkpointed and whatever
@@ -1134,6 +1152,28 @@ func workingDir() string {
 		return ""
 	}
 	return dir
+}
+
+// WithWorktrees lists the scopes a project's whole history is in: its own
+// folder, whether or not it holds a checkpoint, then that of every linked
+// worktree under it. An agent in a worktree checkpoints there, and a reader of
+// the main folder alone misses everything it decided and ruled out.
+func WithWorktrees(vaultDir, project string) ([]string, error) {
+	scope := historyScope(vaultDir, project)
+	if scope == "" {
+		return nil, nil
+	}
+	all, err := Scopes(vaultDir)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{scope}
+	for _, s := range all {
+		if strings.HasPrefix(s, scope+"/") {
+			names = append(names, s)
+		}
+	}
+	return names, nil
 }
 
 // IsPlaceholder reports a Failed bullet that says nothing was ruled out.

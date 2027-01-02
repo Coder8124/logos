@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/provider"
 	"github.com/Coder8124/logos/internal/session"
@@ -30,6 +31,9 @@ type RecallQuery struct {
 	// text, so an agent surveying what is known pays only for the memories it
 	// then asks for by id (RecallIDs).
 	Compact bool
+	// Vault is where the checkpoints are, for the decisions, dead ends and
+	// open questions in them. "" searches memories alone.
+	Vault string
 }
 
 // Recalled is a memory as recall returns it, with where it is kept.
@@ -46,9 +50,20 @@ type Recalled struct {
 
 type RecallResult struct {
 	Memories []Recalled `json:"memories"`
-	Project  string     `json:"project,omitempty"`
-	Outcome  Outcome    `json:"outcome"`
-	Compact  bool       `json:"compact,omitempty"`
+	// Entries are single decisions, dead ends, questions and problems from the
+	// checkpoints. Most of what a project knows is only there: nobody files a
+	// memory for each one.
+	Entries []entries.Entry `json:"entries,omitempty"`
+	// Notes are what the search could not do. The rest of the answer stands,
+	// but "nothing recorded" would be a guess without them.
+	Notes   []string `json:"notes,omitempty"`
+	Project string   `json:"project,omitempty"`
+	Outcome Outcome  `json:"outcome"`
+	Compact bool     `json:"compact,omitempty"`
+
+	// searched is whether checkpoints were looked through, so an empty answer
+	// only claims what was checked.
+	searched bool
 }
 
 // Recall answers a query from memory and reports the review queue alongside,
@@ -83,19 +98,86 @@ func Recall(db *sql.DB, q RecallQuery) (RecallResult, error) {
 			r.Memories = append(r.Memories, Recalled{Memory: m, NotDurable: stranded[m.ID]})
 		}
 	}
+	r.searchEntries(db, q)
 	r.Outcome = ReviewQueue(db, q.Shell)
 	return r, nil
+}
+
+// searchEntries adds what the checkpoints hold on the query. A failure is a
+// note, not an error: the memories already found are still the answer to half
+// the question.
+func (r *RecallResult) searchEntries(db *sql.DB, q RecallQuery) {
+	if q.Vault == "" {
+		return
+	}
+	all, unread, err := entries.Collect(q.Vault, entries.Options{Project: q.Project})
+	if err != nil {
+		r.Notes = append(r.Notes, "Checkpoints were not searched: "+err.Error())
+		return
+	}
+	r.searched = true
+	if n := len(unread); n > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf("%d checkpoint %s could not be read, so nothing in %s was searched. Open or delete: %s",
+			n, plural(n, "file", "files"), plural(n, "it", "them"), strings.Join(unread, ", ")))
+	}
+	k := entries.Shown
+	if q.Limit > 0 {
+		k = min(k, q.Limit)
+	}
+	r.Entries, err = entries.Find(db, q.Embed, q.Model, all, q.Query, k)
+	if err != nil {
+		r.Notes = append(r.Notes, "Checkpoints were searched by keyword only: "+err.Error())
+	}
+	entries.MarkDrift(r.Entries, q.Dir)
+}
+
+// Empty is whether nothing at all matched.
+func (r RecallResult) Empty() bool { return len(r.Memories) == 0 && len(r.Entries) == 0 }
+
+// entriesText is the entries and any notes, as what follows the memories.
+func (r RecallResult) entriesText() string {
+	var b strings.Builder
+	if len(r.Entries) > 0 {
+		limit := entries.LineCap
+		if r.Compact {
+			limit = compactTitle
+		}
+		b.WriteString("From this vault's checkpoints:\n")
+		for _, e := range r.Entries {
+			b.WriteString(e.Line(r.Project, limit) + "\n")
+		}
+		if r.Compact {
+			fmt.Fprintf(&b, "Those are cut at %d characters too. For the full text, recall the same query without compact.\n", compactTitle)
+		}
+	}
+	for _, n := range r.Notes {
+		b.WriteString("⚠ " + untrusted.Inline(n) + "\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // Text renders the result, with ifEmpty standing in for the list when nothing
 // matched — the one sentence a surface words for itself, since only it knows
 // what its caller can do about it (a flag, a tool parameter).
 func (r RecallResult) Text(ifEmpty string) string {
-	if len(r.Memories) == 0 {
+	tail := r.entriesText()
+	if r.Empty() {
+		if r.searched {
+			ifEmpty += " No recorded decision, dead end or open question matches either."
+		}
+		if tail != "" {
+			ifEmpty += "\n" + tail
+		}
 		return ifEmpty + r.Outcome.Text()
 	}
+	if len(r.Memories) == 0 {
+		return tail + r.Outcome.Text()
+	}
+	if tail != "" {
+		tail = "\n\n" + tail
+	}
 	if r.Compact {
-		return r.compactText()
+		return r.compactText() + tail + r.Outcome.Text()
 	}
 	var b strings.Builder
 	for _, m := range r.Memories {
@@ -112,7 +194,7 @@ func (r RecallResult) Text(ifEmpty string) string {
 			fmt.Fprintf(&b, "- (%s, from %s%s) %s%s\n", m.Kind, m.Project, NotDurable(m.NotDurable), untrusted.Inline(m.Text), m.DriftNote())
 		}
 	}
-	return strings.TrimRight(b.String(), "\n") + r.Outcome.Text()
+	return strings.TrimRight(b.String(), "\n") + tail + r.Outcome.Text()
 }
 
 // compactTitle is how long a compact line's text runs before it is cut. Long
@@ -135,7 +217,7 @@ func (r RecallResult) compactText() string {
 	// Said every time rather than left to the tool description: the agent
 	// reading a cut line is the one that has to know the rest is one call away.
 	fmt.Fprintf(&b, "Lines are cut at %d characters. For the full text, recall with ids: %s", compactTitle, strings.Join(ids, ","))
-	return b.String() + r.Outcome.Text()
+	return b.String()
 }
 
 // RecallIDs serves memories by the ids a compact recall (or list_memories)

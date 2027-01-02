@@ -25,6 +25,35 @@ const vectorSchema = `CREATE TABLE IF NOT EXISTS ruling_vectors (
     PRIMARY KEY (fingerprint, model)
 )`
 
+// The same cache for the entries recall and context search. Its own table
+// because a ruling check prunes every vector outside its corpus, and would
+// throw away each decision's and question's on its way past.
+const entrySchema = `CREATE TABLE IF NOT EXISTS entry_vectors (
+    fingerprint TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    vec         BLOB NOT NULL,
+    PRIMARY KEY (fingerprint, model)
+)`
+
+// vectorCache is one of those tables and what its rows are vectors of.
+type vectorCache struct {
+	table, schema string
+	what          string // for the sentence saying how many are still to embed
+	prune         bool   // whether a text missing from one call is gone for good
+}
+
+var (
+	rulingCache = vectorCache{"ruling_vectors", vectorSchema, "rulings", true}
+	// Not pruned: a search covers one project, and the vectors it does not
+	// name are another project's rather than stale.
+	entryCache = vectorCache{"entry_vectors", entrySchema, "entries", false}
+)
+
+// EntryVectors is rulingVectors for the texts of recorded entries.
+func EntryVectors(db *sql.DB, p *provider.Provider, model string, texts []string) ([][]float32, error) {
+	return entryCache.vectors(db, p, model, texts)
+}
+
 // embedBatch caps one embeddings request. A single request holding the whole
 // corpus failed intermittently at 900 inputs with a reset connection.
 const embedBatch = 256
@@ -41,16 +70,20 @@ var fillBudget = 5 * time.Second
 // vector, which scores 0, and the first such error is returned so the caller
 // can say the semantic check did not cover everything.
 func rulingVectors(db *sql.DB, p *provider.Provider, model string, texts []string) ([][]float32, error) {
+	return rulingCache.vectors(db, p, model, texts)
+}
+
+func (c vectorCache) vectors(db *sql.DB, p *provider.Provider, model string, texts []string) ([][]float32, error) {
 	vecs := make([][]float32, len(texts))
 	cached := map[string][]float32{}
 	useCache := db != nil
 	if useCache {
-		if _, err := db.Exec(vectorSchema); err != nil {
+		if _, err := db.Exec(c.schema); err != nil {
 			useCache = false
 		}
 	}
 	if useCache {
-		if rows, err := db.Query(`SELECT fingerprint, vec FROM ruling_vectors WHERE model = ?`, model); err == nil {
+		if rows, err := db.Query(`SELECT fingerprint, vec FROM `+c.table+` WHERE model = ?`, model); err == nil {
 			for rows.Next() {
 				var fp string
 				var blob []byte
@@ -84,8 +117,8 @@ func rulingVectors(db *sql.DB, p *provider.Provider, model string, texts []strin
 		if start > 0 && time.Since(began) > fillBudget {
 			// Joined, not dropped behind an earlier batch's error: what was
 			// left unembedded is the part the reader needs the number for.
-			firstErr = errors.Join(firstErr, fmt.Errorf("embedded %d of %d new rulings in %s; the rest are embedded by the next checks",
-				embedded, len(order), time.Since(began).Round(100*time.Millisecond)))
+			firstErr = errors.Join(firstErr, fmt.Errorf("embedded %d of %d new %s in %s; the rest are embedded by the next checks",
+				embedded, len(order), c.what, time.Since(began).Round(100*time.Millisecond)))
 			break
 		}
 		chunk := order[start:min(start+embedBatch, len(order))]
@@ -107,32 +140,32 @@ func rulingVectors(db *sql.DB, p *provider.Provider, model string, texts []strin
 			}
 		}
 		if useCache {
-			storeVectors(db, model, chunk, got)
+			c.store(db, model, chunk, got)
 		}
 	}
 
 	// Rulings are rarely removed, but a vector for text no longer in the corpus
 	// is dead weight loaded on every call. Only pruned after a complete pass, so
 	// a failed batch never discards vectors that are merely unreachable today.
-	if useCache && firstErr == nil {
+	if c.prune && useCache && firstErr == nil {
 		for fp := range cached {
 			if !current[fp] {
-				db.Exec(`DELETE FROM ruling_vectors WHERE fingerprint = ? AND model = ?`, fp, model)
+				db.Exec(`DELETE FROM `+c.table+` WHERE fingerprint = ? AND model = ?`, fp, model)
 			}
 		}
 	}
 	return vecs, firstErr
 }
 
-// storeVectors writes one batch in a transaction. A failed write is not an
+// store writes one batch in a transaction. A failed write is not an
 // error for the check: the vectors were used, and the next call embeds again.
-func storeVectors(db *sql.DB, model string, fps []string, vecs [][]float32) {
+func (c vectorCache) store(db *sql.DB, model string, fps []string, vecs [][]float32) {
 	tx, err := db.Begin()
 	if err != nil {
 		return
 	}
 	for j, fp := range fps {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO ruling_vectors (fingerprint, model, vec) VALUES (?, ?, ?)`,
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO `+c.table+` (fingerprint, model, vec) VALUES (?, ?, ?)`,
 			fp, model, floatsToBlob(vecs[j])); err != nil {
 			tx.Rollback()
 			return
