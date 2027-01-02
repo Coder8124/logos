@@ -29,8 +29,9 @@ var (
 	asksFor = regexp.MustCompile(`(?i)^(can|could|would|will)\s+you\b`)
 	// asks wants a verb after when and where, which as often open a condition:
 	// "When sessions are empty, show an error" is work, and read as a question
-	// it lost its stopping place.
-	asks  = regexp.MustCompile(`(?i)^(what|what's|why|how|who|which|did|does|(when|where)('s|’s|\s+(did|do|does|is|are|was|were|will|would|should|can|could|has|have|had)))\b`)
+	// it lost its stopping place. Only a phrase saying where to look may come
+	// between them, as in "where in the code is the token checked".
+	asks  = regexp.MustCompile(`(?i)^(what|what's|why|how|who|which|did|does|(when|where|(when|where)\s+exactly|where\s+else|where\s+(in|on|inside|within|under)(\s+\w+){1,3})('s|’s|\s+(did|do|does|is|are|am|was|were|will|would|should|shall|can|could|may|might|has|have|had)))\b`)
 	howTo = regexp.MustCompile(`(?i)^how\s+to\b`)
 	// position is a question whose answer is the checkpoint itself.
 	position = regexp.MustCompile(`(?i)\b(where\s+(did|do|does|are|were|was|is)\s+(we|i|you|it|things|the\s+(last|previous))|(left|leave)\s+off|stopped|working\s+on|next\s+steps?|what'?s\s+next|do\s+next|status|progress|pick\s+(it\s+|this\s+)?up|catch\s+(me\s+)?up|(last|previous)\s+(session|agent|checkpoint))\b`)
