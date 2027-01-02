@@ -34,6 +34,7 @@ const reviewUsage = `usage:
     logos review --auto
     logos review --undo-auto [--since 24h|7d|YYYY-MM-DD]
     logos review --stale
+    logos review --old [--list]
     logos review --candidates [--promote <id> | --reject <id>]
     logos review --connections [accept|reject <id>]
 
@@ -47,6 +48,9 @@ before they become checkpoints, and the connections a dream proposed overnight.
                   your last review, or since --since
     --stale       go through the rulings and memories whose files changed since
                   they were recorded: keep, retire, or re-confirm at HEAD
+    --old         go through what earlier sessions recorded here and nobody has
+                  confirmed since, or two disagree on: keep, close or skip
+    --list        with --old, print them without asking, for an agent to read
 `
 
 func runReview(args []string) error {
@@ -60,12 +64,15 @@ func runReview(args []string) error {
 		valued: []string{"--since"},
 		// --candidates and --connections never arrive (surface takes them to
 		// their own queues), but a typo of one should be told they exist.
-		bare: []string{"--all", "--auto", "--undo-auto", "--stale", "--candidates", "--connections"},
+		bare: []string{"--all", "--auto", "--undo-auto", "--stale", "--old", "--list", "--candidates", "--connections"},
 	}); err != nil {
 		return err
 	}
 	if hasFlag(args, "--since") && !hasFlag(args, "--undo-auto") {
 		return fmt.Errorf("--since goes with --undo-auto; nothing was done")
+	}
+	if hasFlag(args, "--list") && !hasFlag(args, "--old") {
+		return fmt.Errorf("--list goes with --old; nothing was done")
 	}
 	all := hasFlag(args, "--all")
 	ix, err := openEvents()
@@ -84,6 +91,8 @@ func runReview(args []string) error {
 		return undoAutoAccepted(ix.DB, flagStr(args, "--since", ""))
 	case hasFlag(args, "--stale"):
 		return runReviewStale(ix)
+	case hasFlag(args, "--old"):
+		return runReviewOld(ix, hasFlag(args, "--list"))
 	}
 	// Before the queue is read: a proposal whose line the user deleted is one
 	// they already rejected, and offering it again asks them twice. Before the

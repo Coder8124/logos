@@ -29,8 +29,16 @@ const checkpointsRef = "checkpoints:"
 type Promotion struct {
 	Proposed   int // decisions put in the review queue as project memory
 	Superseded int // promoted decisions a later accepted one reversed
-	Closed     int // promoted decisions a session closed, left out of recall
+	Closed     int // promoted decisions closed since, left out of recall
 	Reopened   int // closed ones that stand again, back in recall
+}
+
+// Add counts another scope's pass in with this one, to report them together.
+func (p *Promotion) Add(o Promotion) {
+	p.Proposed += o.Proposed
+	p.Superseded += o.Superseded
+	p.Closed += o.Closed
+	p.Reopened += o.Reopened
 }
 
 // decided is one decision as a checkpoint recorded it, keyed and tokenised
@@ -97,6 +105,16 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 	if err != nil {
 		return done, err
 	}
+	// What the user kept in `logos review --old` is accepted like a memory they
+	// accepted.
+	for _, s := range st.All() {
+		if s.Accepted && s.Ref.Kind == session.KindDecision {
+			if accepted == nil {
+				accepted = map[string]bool{}
+			}
+			accepted[s.Ref.Key] = true
+		}
+	}
 	mems, err := promotedMemories(db, project)
 	if err != nil {
 		return done, err
@@ -152,9 +170,10 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 			propose(next)
 		}
 	}
-	// One a session closed with nothing in its place would otherwise be recalled
-	// as current. Only ever one the review switch let in: closing what the user
-	// accepted is a dispute, not a close. Excluded and not forgotten, so it is
+	// One closed with nothing in its place would otherwise be recalled as
+	// current. By a session, only ever one the review switch let in: a session
+	// closing what the user accepted is a dispute, not a close. The user can
+	// close either. Excluded and not forgotten, so it is
 	// still listed and the user can bring it back by pinning it.
 	standing := mems[:0:0]
 	for _, m := range mems {
@@ -456,7 +475,8 @@ func supersedeReversed(db *sql.DB, mems []memory.Memory, byKey map[string]*held,
 	var failed []error
 	gone := map[int64]bool{}
 	for _, old := range ps {
-		next := st.Successor(st.Of(session.EntryRef{Kind: session.KindDecision, Key: old.key}))
+		was := st.Of(session.EntryRef{Kind: session.KindDecision, Key: old.key})
+		next := st.Successor(was)
 		var by *promoted
 		for i, r := range ps {
 			if r.m.ID == old.m.ID || gone[r.m.ID] || (accepted[old.key] && !accepted[r.key]) {
@@ -465,6 +485,10 @@ func supersedeReversed(db *sql.DB, mems []memory.Memory, byKey map[string]*held,
 			if next != nil && next.Ref.Key == r.key {
 				by = &ps[i]
 				break
+			}
+			// Asked about this one in `logos review --old`, the user kept it.
+			if was != nil && was.Kept {
+				continue
 			}
 			if old.h == nil || r.h == nil || !replaces(old.h, r.h) {
 				continue
@@ -502,11 +526,11 @@ func PromotionReceipt(p Promotion) string {
 			p.Superseded, plural(p.Superseded, "decision", "decisions")))
 	}
 	if p.Closed > 0 {
-		said = append(said, fmt.Sprintf("%d promoted %s closed by a session, no longer recalled (`logos memory pin <id>` brings one back)",
+		said = append(said, fmt.Sprintf("%d promoted %s closed, no longer recalled (`logos memory pin <id>` brings one back)",
 			p.Closed, plural(p.Closed, "decision", "decisions")))
 	}
 	if p.Reopened > 0 {
-		said = append(said, fmt.Sprintf("%d promoted %s a session had closed and another took up, recalled again",
+		said = append(said, fmt.Sprintf("%d promoted %s closed earlier and standing again, recalled again",
 			p.Reopened, plural(p.Reopened, "decision", "decisions")))
 	}
 	if len(said) == 0 {

@@ -248,7 +248,7 @@ var (
 	// same line as the first.
 	nextRecord = regexp.MustCompile(`;\s*route:`)
 	// nextUpdate is where a second update starts on the same line as the first.
-	nextUpdate = regexp.MustCompile(`(?i);\s*(?:\d{1,3}[.)]\s+)?(?:confirm|replace|close)\s+[dxqp]-[0-9a-f]{6}\b`)
+	nextUpdate = regexp.MustCompile(`(?i);\s*(?:\d{1,3}[.)]\s+)?(?:confirm|replace|close|suggest keep|suggest close)\s+[dxqp]-[0-9a-f]{6}\b`)
 	// shellReadsOn is a command that goes on with the next line.
 	shellReadsOn = regexp.MustCompile(`(\\|&&|\|)$`)
 	// unfinished is a line that stopped in the middle of a sentence.

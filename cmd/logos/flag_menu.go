@@ -60,6 +60,8 @@ var flagMenus = map[string][]flagRow{
 		mode("--candidates", "transcript candidates, before they become checkpoints"),
 		mode("--connections", "the connections a dream proposed overnight"),
 		mode("--stale", "rulings and memories whose files changed since they were recorded"),
+		mode("--old", "what earlier sessions recorded and nobody has confirmed since"),
+		modifier("--old", "--list", "print them without asking"),
 		mode("--auto", "what the review switch accepted for you"),
 	},
 	"doctor": {

@@ -59,6 +59,10 @@ const (
 	verbConfirm = "confirm"
 	verbReplace = "replace"
 	verbClose   = "close"
+	// A suggestion changes nothing: it is what an agent would answer about an
+	// old entry, for the user to agree with or not in `logos review --old`.
+	verbSuggestKeep  = "suggest keep"
+	verbSuggestClose = "suggest close"
 )
 
 // Update is one line of a checkpoint's updates: what this session says about
@@ -66,12 +70,13 @@ const (
 type Update struct {
 	Verb string
 	ID   string
-	// Text is the new wording for a replace, the reason for a close.
+	// Text is the new wording for a replace, the reason for a close or a
+	// suggestion.
 	Text string
 }
 
 // updateLine allows a list marker in front: agents number their updates.
-var updateLine = regexp.MustCompile("^(?i)(?:(?:\\d{1,3}[.)]|[-*+•])\\s+)?(confirm|replace|close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
+var updateLine = regexp.MustCompile("^(?i)(?:(?:\\d{1,3}[.)]|[-*+•])\\s+)?(confirm|replace|close|suggest keep|suggest close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
 
 // ParseUpdate reads one updates line. The error is for the agent that wrote
 // it, and names the form that would have worked.
@@ -84,8 +89,14 @@ func ParseUpdate(line string) (Update, error) {
 	if u.Verb == verbReplace && (u.Text == "" || IsPlaceholder(u.Text)) {
 		return Update{}, fmt.Errorf("a replace needs the new wording: `replace %s: <new wording>`", u.ID)
 	}
+	if u.Suggests() && (u.Text == "" || IsPlaceholder(u.Text)) {
+		return Update{}, fmt.Errorf("a suggestion needs its reason, for the user to judge: `%s %s: <reason>`", u.Verb, u.ID)
+	}
 	return u, nil
 }
+
+// Suggests is whether the line only says what the user might decide.
+func (u Update) Suggests() bool { return u.Verb == verbSuggestKeep || u.Verb == verbSuggestClose }
 
 // kind is the kind of entry an update's ID names.
 func (u Update) kind() EntryKind {
@@ -170,6 +181,17 @@ type Standing struct {
 	// either, or recorded it first. Oldest first.
 	Held  []string
 	Slugs []string
+	// Last is when a checkpoint last recorded or confirmed it, Skipped when the
+	// user last passed over it in `logos review --old`.
+	Last    int64
+	Skipped int64
+	// Kept is that the user kept it there: no wording, however alike, replaces it.
+	Kept bool
+	// Suggested is "keep" or "close" when an agent suggested that to the user
+	// and they have not answered since; SuggestedBy and SuggestedWhy go with it.
+	Suggested    string
+	SuggestedBy  string
+	SuggestedWhy string
 
 	first  string // sitting that first recorded it
 	by     string // sitting that closed or replaced it
@@ -243,7 +265,11 @@ func ReadStandings(vaultDir, project string, accepted map[string]bool) (Standing
 		}
 		all = append(all, hist...)
 	}
-	st := StandingsOf(all, accepted)
+	answers, err := Answers(vaultDir, base)
+	if err != nil {
+		return Standings{}, err
+	}
+	st := StandingsOf(all, accepted, answers...)
 	for _, s := range st.order {
 		if s.Ref.Kind == KindDeadEnd && !s.Retired() && !kept[s.Ref.Key] {
 			s.Status, s.Reason, s.Agent, s.At, s.Other = StatusClosed, "retired with `logos review --stale`", "", 0, ""
@@ -277,11 +303,16 @@ func (st Standings) note(s *Standing) string {
 	case StatusReplaced:
 		return "replaced by " + other
 	case StatusClosed:
+		if s.by == userSitting {
+			return "closed by the user"
+		}
 		return "closed" + reason
 	case StatusDisputed:
 		switch {
 		case other != "":
 			return "disputed with " + other
+		case s.by == userSitting:
+			return "the user closed it and a later session still records it"
 		case s.Accepted:
 			return "the user accepted it and a later session would change it" + reason
 		}
@@ -384,8 +415,9 @@ func (st Standings) Prune(c Checkpoint) (Checkpoint, []*Standing) {
 
 // StandingsOf replays checkpoints oldest first. Nothing it works out is
 // stored: the updates are lines in the checkpoints, so deleting the index
-// loses none of this.
-func StandingsOf(cps []Checkpoint, accepted map[string]bool) Standings {
+// loses none of this. answers are what the user said in `logos review --old`,
+// oldest first, each taken after every checkpoint up to its own second.
+func StandingsOf(cps []Checkpoint, accepted map[string]bool, answers ...Answer) Standings {
 	st := Standings{byRef: map[EntryRef]*Standing{}, byID: map[string][]*Standing{}, outcomes: map[string][]Outcome{}}
 	cps = append([]Checkpoint(nil), cps...)
 	sort.SliceStable(cps, func(i, j int) bool {
@@ -398,6 +430,10 @@ func StandingsOf(cps []Checkpoint, accepted map[string]bool) Standings {
 		return cps[i].Slug < cps[j].Slug
 	})
 	for _, c := range cps {
+		for len(answers) > 0 && answers[0].TS < c.TS {
+			st.Answer(answers[0])
+			answers = answers[1:]
+		}
 		who := sitting(c)
 		c.Decisions, c.Failed = c.Decisions[:len(c.Decisions):len(c.Decisions)], c.Failed[:len(c.Failed):len(c.Failed)]
 		c.Questions, c.Blockers = c.Questions[:len(c.Questions):len(c.Questions)], c.Blockers[:len(c.Blockers):len(c.Blockers)]
@@ -420,12 +456,15 @@ func StandingsOf(cps []Checkpoint, accepted map[string]bool) Standings {
 					st.hold(s, c, who, false)
 				}
 				s.Text = textmatch.Flatten(text)
-				s.addSlug(c.Slug)
+				s.addSlug(c)
 			}
 		}
 		for _, line := range c.Updates {
 			st.outcomes[c.Slug] = append(st.outcomes[c.Slug], st.apply(line, c, who))
 		}
+	}
+	for _, a := range answers {
+		st.Answer(a)
 	}
 	for _, s := range st.order {
 		if s.Status == StatusNew || s.Status == StatusConfirmed {
@@ -445,9 +484,10 @@ func sitting(c Checkpoint) string {
 	return fmt.Sprintf("%s@%d", c.Agent, c.TS/86400)
 }
 
-func (s *Standing) addSlug(slug string) {
-	if len(s.Slugs) == 0 || s.Slugs[len(s.Slugs)-1] != slug {
-		s.Slugs = append(s.Slugs, slug)
+func (s *Standing) addSlug(c Checkpoint) {
+	s.Last = c.TS
+	if len(s.Slugs) == 0 || s.Slugs[len(s.Slugs)-1] != c.Slug {
+		s.Slugs = append(s.Slugs, c.Slug)
 	}
 }
 
@@ -480,6 +520,13 @@ func (st Standings) apply(line string, c Checkpoint, who string) Outcome {
 	}
 	s := named[0]
 	out := Outcome{Line: line, Entry: s}
+	if u.Suggests() {
+		if s.Retired() {
+			return Outcome{Line: line, Problem: "it is already " + string(s.Status) + ", so there is nothing to decide"}
+		}
+		s.Suggested, s.SuggestedBy, s.SuggestedWhy = strings.TrimPrefix(u.Verb, "suggest "), c.Agent, u.Text
+		return out
+	}
 	var next *Standing
 	if u.Verb == verbReplace {
 		next = st.byRef[RefOf(s.Ref.Kind, u.Text)]
@@ -491,7 +538,7 @@ func (st Standings) apply(line string, c Checkpoint, who string) Outcome {
 	// Replaced with its own words is a confirm, whatever it was called.
 	if u.Verb == verbConfirm || next == s {
 		st.hold(s, c, who, true)
-		s.addSlug(c.Slug)
+		s.addSlug(c)
 		return out
 	}
 	if s.Accepted && (next == nil || !next.Accepted) {
@@ -571,6 +618,11 @@ func (st Standings) ByID(id string) *Standing {
 }
 
 func (s *Standing) retire(as Status, c Checkpoint, who, reason string, by *Standing) {
+	if s.by == userSitting {
+		// A session agreeing with the user's close does not take it over:
+		// recording the entry again must still go back to the user.
+		who = userSitting
+	}
 	s.Status, s.Agent, s.At, s.Reason, s.Other, s.by, s.heldBy = as, c.Agent, c.TS, reason, "", who, ""
 	s.Instead = ""
 	if by != nil {
@@ -616,7 +668,7 @@ func (st Standings) hold(s *Standing, c Checkpoint, who string, asked bool) {
 		if other != nil && !other.Retired() {
 			other.dispute(c, "", s)
 		}
-	case s.Status == StatusDisputed && s.Other == "" && asked && who != s.heldBy:
+	case s.Status == StatusDisputed && s.Other == "" && asked && who != s.heldBy && s.by != userSitting:
 		s.reopen()
 	}
 }

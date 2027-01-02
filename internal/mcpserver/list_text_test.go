@@ -36,6 +36,7 @@ func TestAListSentAsTextKeepsEachItemWhole(t *testing.T) {
 		{"two records on a line", "failed", "route: x | observation: y; route: z | observation: w", []string{"route: x | observation: y", "route: z | observation: w"}},
 		{"two updates on a line", "updates", "close q-81c0de: done; it held; confirm d-4f2a91", []string{"close q-81c0de: done; it held", "confirm d-4f2a91"}},
 		{"numbered updates on a line", "updates", "1. confirm d-4f2a91; 2. close q-81c0de", []string{"1. confirm d-4f2a91", "2. close q-81c0de"}},
+		{"a suggestion after an update", "updates", "confirm d-4f2a91; suggest close q-81c0de: answered", []string{"confirm d-4f2a91", "suggest close q-81c0de: answered"}},
 		{"nothing", "failed", " \n", nil},
 	} {
 		if got := argList(map[string]any{c.key: c.in}, c.key); !reflect.DeepEqual(got, c.want) {

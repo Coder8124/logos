@@ -152,6 +152,7 @@ MEMORY
                                       nightly consolidation: replay, fade, recombine
     logos memory loop [list|add|done|drop]   list or manage open loops (commitments)
     logos review [--all]              accept or reject quarantined memories
+    logos review --old [--list]       keep or close what earlier sessions recorded, a few at a time
     logos review --candidates [--promote <id> | --reject <id>]
                                       transcript candidates, before they become checkpoints
     logos review --connections [accept|reject <id>]

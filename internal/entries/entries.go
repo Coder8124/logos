@@ -150,7 +150,11 @@ func Collect(vaultDir string, opt Options) ([]Entry, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		standings[base] = session.StandingsOf(all, accepted)
+		answers, err := session.Answers(vaultDir, base)
+		if err != nil {
+			return nil, nil, err
+		}
+		standings[base] = session.StandingsOf(all, accepted, answers...)
 	}
 	for _, sc := range scopes {
 		hist := hists[sc]

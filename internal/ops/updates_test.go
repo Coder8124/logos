@@ -130,7 +130,7 @@ func TestTheLedgerStrikesWhatALaterSessionReplacedOrClosed(t *testing.T) {
 	if l.InForce != 1 || l.Superseded != 1 || l.Settled != 2 || l.RuledOut != 0 || l.Questions != 0 {
 		t.Errorf("ledger = %+v", l)
 	}
-	if r := LedgerReceipt(l); !strings.Contains(r, "2 replaced or closed by later sessions") {
+	if r := LedgerReceipt(l); !strings.Contains(r, "2 replaced or closed since") {
 		t.Errorf("receipt does not say so: %s", r)
 	}
 	kept, err := WriteLedger(vault, "kestrel", "", map[string]bool{session.DecisionKey(cookieDecision): true})
@@ -193,7 +193,7 @@ func TestADecisionASessionClosedIsNoLongerRecalledUntilTheUserPinsIt(t *testing.
 	}
 	saying(t, db, vault, "conv-9", time.Now().Add(-time.Minute), "close "+idOf(t, db, vault, cookieDecision)+": sessions are gone")
 	got, err := PromoteDecisions(db, vault, "kestrel")
-	if err != nil || got.Closed != 1 || !strings.Contains(PromotionReceipt(got), "closed by a session") {
+	if err != nil || got.Closed != 1 || !strings.Contains(PromotionReceipt(got), "closed, no longer recalled") {
 		t.Fatalf("closed %d (%v), want 1 and a receipt: %q", got.Closed, err, PromotionReceipt(got))
 	}
 	m := onlyAccepted(t, db)
@@ -208,6 +208,53 @@ func TestADecisionASessionClosedIsNoLongerRecalledUntilTheUserPinsIt(t *testing.
 	}
 	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Closed != 0 || onlyAccepted(t, db).Pin != memory.PinAlways {
 		t.Errorf("the user brought it back and it was left out again: %+v %v", got, err)
+	}
+}
+
+func TestASuggestionIsReportedAsOneAndNotAsAnUpdate(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	sittingAt(t, db, vault, time.Now().Add(-48*time.Hour), "conv-1", 0, cookieDecision)
+	id := idOf(t, db, vault, cookieDecision)
+	got := receipt(t, db, vault, &session.Checkpoint{Project: "kestrel", HostSession: "conv-2",
+		Updates: []string{"suggest close " + id + ": sessions are gone"}}, true)
+	if !strings.Contains(got, "Suggested an answer about 1 earlier entry ("+id+"); nothing changed") || strings.Contains(got, "Updated") {
+		t.Errorf("reply:\n%s", got)
+	}
+}
+
+func TestSimilarWordingDoesNotReplaceADecisionTheUserKept(t *testing.T) {
+	for kept := range 3 { // neither, the first, both
+		db, vault := reviewVault(t, true)
+		checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision}, []string{cookieDecision})
+		if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := AutoReview(db, vault, time.Now()); err != nil || n != 1 {
+			t.Fatalf("accepted %d (%v), want 1", n, err)
+		}
+		checkpointsFrom(t, db, vault, time.Now().Add(-30*time.Minute), []string{jwtReversal}, []string{jwtReversal}, []string{jwtReversal})
+		for _, d := range []string{cookieDecision, jwtReversal}[:kept] {
+			st, err := session.ReadStandings(vault, "kestrel", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := session.RecordAnswer(vault, "kestrel", session.AnswerKept, st.ByID(idOf(t, db, vault, d))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AutoReview(db, vault, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		got, err := PromoteDecisions(db, vault, "kestrel")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []int{1, 0, 0}[kept]; got.Superseded != want {
+			t.Errorf("%d kept: %d replaced, want %d", kept, got.Superseded, want)
+		}
 	}
 }
 
