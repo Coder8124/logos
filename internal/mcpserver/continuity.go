@@ -14,6 +14,7 @@ import (
 	"github.com/Coder8124/logos/internal/claims"
 	"github.com/Coder8124/logos/internal/contextpack"
 	"github.com/Coder8124/logos/internal/deadend"
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/ingest"
 	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/ops"
@@ -377,7 +378,7 @@ func (s *Session) resumeConversation(projectArg, query string) (string, error) {
 	if t := strings.TrimSpace(swept); t != "" {
 		out += t + "\n\n"
 	}
-	return out + session.RenderConversation(project, *c), nil
+	return out + entries.RenderConversation(s.DB, s.vault, project, *c), nil
 }
 
 func (s *Server) noteProgress(project, agent, text string) (string, error) {
@@ -501,6 +502,7 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 		Blockers:  argList(args, "blockers"),
 		Commands:  argList(args, "commands"),
 		Questions: argList(args, "questions"),
+		Updates:   argList(args, "updates"),
 		Files:     argList(args, "files"),
 		Next:      argStr(args, "next"),
 		HandoffTo: handoffTo,
@@ -575,6 +577,9 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 	}
 	if perr != nil {
 		msg += fmt.Sprintf(" The checkpoint is saved, but promoting its decisions failed: %v.", perr)
+	}
+	for _, said := range ops.UpdatesReceipt(s.DB, s.vault, *c, earlier, true, advice.MCP.Updates) {
+		msg += " " + said
 	}
 	if handoffTo != "" {
 		msg += fmt.Sprintf(" Handed off to %s — they can call resume(%q).", handoffTo, c.Project)

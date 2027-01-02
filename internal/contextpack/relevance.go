@@ -142,6 +142,9 @@ func (p *Pack) reviveRelevant(ix *index.Index, embed *provider.Provider, embedMo
 			if retired, _ := reviews[session.ReviewKey(f)].For(old.TS, old.Git.Commit); retired {
 				continue
 			}
+			if p.standings.Retired(session.KindDeadEnd, f) {
+				continue
+			}
 			considered[k] = true
 			subject := textmatch.Subject(f)
 			s := textmatch.Overlap(asked, subject)

@@ -308,12 +308,12 @@ func (p *Pack) spendCheckpoint(sp *spender) string {
 	}
 	// Above the session log, and charged with the fixed tier: evidence that a
 	// long standup log can evict is evidence the next agent regenerates by hand.
-	safeToContinue(&head, c, p.Reader)
+	safeToContinue(&head, c, p)
 	inferredFromTranscript(&head, c, !p.NoDistilOffer)
-	list(&tail, "Decided", c.Decisions)
+	list(&tail, "Decided", p.withDisputes(session.KindDecision, c.Decisions))
 	// The most valuable lines in the pack: what has already been ruled out.
-	failures(&tail, "Already tried, didn't work", c.Failed, p.RulingDrift, p.RulingSources)
-	list(&tail, "Still open", c.Questions)
+	failures(&tail, "Already tried, didn't work", c.Failed, p)
+	list(&tail, "Still open", p.withDisputes(session.KindQuestion, c.Questions))
 	list(&tail, "Files touched", c.Files)
 	// Predecessors' dead ends, attributed. Cheap — a line each — and the only
 	// thing in an old checkpoint that is still true.
@@ -414,7 +414,8 @@ func (p *Pack) spendCheckpoint(sp *spender) string {
 // Verified leads, blockers follow, commands last. What is standing decides what
 // to do next; what is broken qualifies it; the invocations only matter once the
 // agent has picked a claim it wants to re-run for itself.
-func safeToContinue(b *strings.Builder, c *session.Checkpoint, reader string) {
+func safeToContinue(b *strings.Builder, c *session.Checkpoint, p *Pack) {
+	reader := p.Reader
 	if len(c.Verified) == 0 && len(c.Blockers) == 0 && len(c.Commands) == 0 {
 		return // nothing was verified, or the checkpoint predates these fields
 	}
@@ -430,7 +431,7 @@ func safeToContinue(b *strings.Builder, c *session.Checkpoint, reader string) {
 		verified = fmt.Sprintf("Verified by %s, not by you — safe to continue from", inline(c.Agent))
 	}
 	verifiedList(b, verified, c)
-	list(b, "Known broken — do not build on it", c.Blockers)
+	list(b, "Known broken — do not build on it", p.withDisputes(session.KindProblem, c.Blockers))
 	// An auto checkpoint's commands are what ran, with no claim they showed
 	// anything; the activity log does not keep their results.
 	if c.Auto {
@@ -714,7 +715,7 @@ func (p *Pack) priorFailures() (lines, sources []string) {
 	for _, c := range p.History {
 		for _, f := range c.Failed {
 			k := normalizeKey(f)
-			if seen[k] {
+			if seen[k] || !session.IsDeadEnd(f) {
 				continue
 			}
 			seen[k] = true
@@ -722,7 +723,7 @@ func (p *Pack) priorFailures() (lines, sources []string) {
 			if who == "" {
 				who = "an earlier agent"
 			}
-			line := fmt.Sprintf("(%s) %s", who, flatten(f))
+			line := fmt.Sprintf("(%s) %s%s", who, flatten(f), p.disputed(session.KindDeadEnd, f))
 			if d := p.RulingDrift[k]; d != nil {
 				line += " — ⚠ " + d.Note()
 			}
@@ -749,7 +750,7 @@ func (p *Pack) revivedLines() []string {
 		if p.Window != nil && !p.WindowEmpty && !p.Window.Contains(r.TS) {
 			where = ", outside the window"
 		}
-		line := fmt.Sprintf("(%s, %s%s) %s", who, project.Age(r.TS), where, flatten(r.Text))
+		line := fmt.Sprintf("(%s, %s%s) %s", who, project.Age(r.TS), where, flatten(r.Text)) + p.disputed(session.KindDeadEnd, r.Text)
 		if d := p.RulingDrift[normalizeKey(r.Text)]; d != nil {
 			line += " — ⚠ " + d.Note()
 		}
@@ -793,6 +794,12 @@ func staleHint(b *strings.Builder, p *Pack) {
 	if p.Retired > 0 {
 		fmt.Fprintf(b, "_%d %s retired with `logos review --stale` left out._\n\n", p.Retired, plural(p.Retired, "ruling", "rulings"))
 	}
+	if p.Settled > 0 {
+		fmt.Fprintf(b, "_%d %s that later sessions replaced or closed left out; `recall` still finds them._\n\n", p.Settled, plural(p.Settled, "entry", "entries"))
+	}
+	if p.SettledErr != nil {
+		fmt.Fprintf(b, "_Could not work out which entries later sessions replaced or closed (%s), so all are shown as recorded._\n\n", inline(p.SettledErr.Error()))
+	}
 }
 
 // priorDecisions is what earlier checkpoints decided, newest first, attributed
@@ -831,36 +838,90 @@ func (p *Pack) priorDecisions() []string {
 		if n := p.PromotedFrom[m.ID]; n > 0 {
 			from = fmt.Sprintf("project memory, from %d checkpoints", n)
 		}
-		out = append(out, fmt.Sprintf("(%s) %s", from, flatten(m.Text)))
+		out = append(out, fmt.Sprintf("(%s) %s", from, flatten(m.Text))+p.disputed(session.KindDecision, m.Text))
 	}
 	if p.PromotedErr != nil {
 		out = append(out, fmt.Sprintf("(could not read the decisions promoted to project memory: %v)", p.PromotedErr))
 	}
-	for _, c := range p.History {
-		var subjects []map[string]bool
-		for _, d := range c.Decisions {
-			k := session.DecisionKey(d)
+	said := p.decisionsSaid()
+	for _, d := range said {
+		if seen[d.key] || d.decidedAgain(said) {
+			continue
+		}
+		if _, ok := overtaken(d.text, d.c.TS, p.all()); ok {
+			continue
+		}
+		who := d.c.Agent
+		if who == "" {
+			who = "an earlier agent"
+		}
+		out = append(out, fmt.Sprintf("(%s, %s) %s", who, project.Age(d.c.TS), flatten(d.text))+p.disputed(session.KindDecision, d.text))
+	}
+	return out
+}
+
+// saidDecision is a decision in the checkpoints the pack carries, at its
+// newest recording. recorded and held count checkpoints back from the newest:
+// where it was last recorded, and where it was last recorded or confirmed.
+type saidDecision struct {
+	key, text      string
+	subject        map[string]bool
+	c              *session.Checkpoint
+	recorded, held int
+}
+
+// decidedAgain is whether another decision on the same question was recorded
+// after this one was last said. Two recorded together are both standing,
+// however much they share, and so is one a session confirmed since.
+func (d saidDecision) decidedAgain(said []saidDecision) bool {
+	for _, o := range said {
+		if o.recorded < d.held && o.key != d.key && textmatch.Overlap(d.subject, o.subject) >= textmatch.Related {
+			return true
+		}
+	}
+	return false
+}
+
+// decisionsSaid is every decision in the pack's checkpoints, newest first. The
+// checkpoint work resumes from takes its place by date and not at the head:
+// one that only updates earlier entries can be newer than it, and the decision
+// such a checkpoint recorded is the later word.
+func (p *Pack) decisionsSaid() []saidDecision {
+	var cps []*session.Checkpoint
+	main := p.Checkpoint
+	for i := range p.History {
+		c := &p.History[i]
+		if main != nil && (c.TS < main.TS || c.TS == main.TS && c.Slug <= main.Slug) {
+			cps, main = append(cps, main), nil
+		}
+		cps = append(cps, c)
+	}
+	if main != nil {
+		cps = append(cps, main)
+	}
+	at := map[string]int{}
+	for i, c := range cps {
+		at[c.Slug] = i
+	}
+	seen := map[string]bool{}
+	var out []saidDecision
+	for i, c := range cps {
+		for _, text := range c.Decisions {
+			k := session.DecisionKey(text)
 			if k == "" || seen[k] {
 				continue
 			}
 			seen[k] = true
-			subject := textmatch.Subject(d)
-			subjects = append(subjects, subject)
-			if decidedAgain(subject, later) {
-				continue
+			d := saidDecision{key: k, text: text, subject: textmatch.Subject(text), c: c, recorded: i, held: i}
+			if s := p.standings.Of(session.RefOf(session.KindDecision, text)); s != nil {
+				for _, slug := range s.Slugs {
+					if j, here := at[slug]; here {
+						d.held = min(d.held, j)
+					}
+				}
 			}
-			if _, ok := overtaken(d, c.TS, p.all()); ok {
-				continue
-			}
-			who := c.Agent
-			if who == "" {
-				who = "an earlier agent"
-			}
-			out = append(out, fmt.Sprintf("(%s, %s) %s", who, project.Age(c.TS), flatten(d)))
+			out = append(out, d)
 		}
-		// After the checkpoint, not per decision: two decisions recorded
-		// together are both standing, however much they share.
-		later = append(later, subjects...)
 	}
 	return out
 }
@@ -887,6 +948,11 @@ func (p *Pack) otherOpenWork() []string {
 	seen := map[string]bool{normalizeKey(p.Checkpoint.Task): true}
 	var out []string
 	for _, c := range p.History {
+		// One that only updates earlier entries has no next step to offer, and
+		// must not stand in for the checkpoint of the same task that does.
+		if c.OnlyUpdates() {
+			continue
+		}
 		k := normalizeKey(c.Task)
 		if k == "" || seen[k] {
 			continue
@@ -1340,7 +1406,8 @@ func list(b *strings.Builder, heading string, items []string) {
 //
 // A ruling whose named files changed since it was recorded keeps its line and
 // gains a second one saying so (see Pack.RulingDrift).
-func failures(b *strings.Builder, heading string, items []string, drift map[string]*gitstate.Drift, sources map[string]string) {
+func failures(b *strings.Builder, heading string, items []string, p *Pack) {
+	drift, sources := p.RulingDrift, p.RulingSources
 	if len(items) == 0 {
 		return
 	}
@@ -1348,7 +1415,7 @@ func failures(b *strings.Builder, heading string, items []string, drift map[stri
 	for _, it := range items {
 		r := deadend.ParseRecord(it)
 		if !r.Typed() {
-			fmt.Fprintf(b, "- %s\n", inline(it))
+			fmt.Fprintf(b, "- %s\n", inline(it+p.disputed(session.KindDeadEnd, it)))
 			driftLine(b, drift[normalizeKey(it)])
 			sourceLine(b, sources[normalizeKey(it)])
 			continue
@@ -1363,7 +1430,7 @@ func failures(b *strings.Builder, heading string, items []string, drift map[stri
 		if r.Alternative != "" {
 			fmt.Fprintf(b, " — try instead: %s", inline(r.Alternative))
 		}
-		b.WriteString("\n")
+		b.WriteString(inline(p.disputed(session.KindDeadEnd, it)) + "\n")
 		driftLine(b, drift[normalizeKey(it)])
 		sourceLine(b, sources[normalizeKey(it)])
 	}

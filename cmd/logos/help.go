@@ -76,10 +76,13 @@ THE HANDOFF
                                       record progress; uncommitted until you checkpoint
     logos checkpoint [project] [--task ..] [--intent ..] [--state ..] [--next ..] [--decided ..]
                      [--verified ..] [--failed ..] [--blocker ..] [--ran ..]
-                     [--question ..] [--file ..] [--agent <name>] [--handoff <agent>]
+                     [--question ..] [--update ..] [--file ..] [--agent <name>]
+                     [--handoff <agent>]
                                       commit where you stopped, as a note in the vault
                                       repeat --decided, --verified, --failed, --blocker,
-                                      --ran, --question and --file to add more than one
+                                      --ran, --question, --update and --file to add more than one
+                                      --update "confirm <id>", "replace <id>: <new wording>" or
+                                      "close <id>: <reason>" says what became of an earlier entry
     logos resume [project]            pick up where the last agent left off
                                       the project defaults to the directory you are in;
                                       at a terminal, asks which conversation first, and

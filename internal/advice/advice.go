@@ -19,20 +19,20 @@ import (
 // Fields is how one front end names a checkpoint's fields, so a nudge tells
 // the agent the exact thing to type. The paired nouns are singular and plural.
 type Fields struct {
-	Next, Questions, Intent, Failed, Verified string
-	Decision, RuledOut                        [2]string
+	Next, Questions, Intent, Failed, Verified, Updates string
+	Decision, RuledOut                                 [2]string
 }
 
 // CLI is `logos checkpoint`'s spelling.
 var CLI = Fields{
-	Next: "--next", Questions: "--question", Intent: "--intent", Failed: "--failed", Verified: "--verified",
+	Next: "--next", Questions: "--question", Intent: "--intent", Failed: "--failed", Verified: "--verified", Updates: "--update",
 	Decision: [2]string{"--decided entry", "--decided entries"},
 	RuledOut: [2]string{"--failed entry", "--failed entries"},
 }
 
 // MCP is the checkpoint tool's spelling.
 var MCP = Fields{
-	Next: "`next`", Questions: "`questions`", Intent: "`intent`", Failed: "`failed`", Verified: "`verified`",
+	Next: "`next`", Questions: "`questions`", Intent: "`intent`", Failed: "`failed`", Verified: "`verified`", Updates: "`updates`",
 	Decision: [2]string{"decision", "decisions"},
 	RuledOut: [2]string{"ruled-out approach", "ruled-out approaches"},
 }

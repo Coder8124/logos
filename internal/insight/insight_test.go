@@ -330,3 +330,47 @@ func TestGenerateReportsWhatItScannedEvenWhenItFindsNothing(t *testing.T) {
 		t.Errorf("scanned %d projects, want 1", scan.Projects)
 	}
 }
+
+func TestABlockerASessionClosedIsNotReportedAsRecurring(t *testing.T) {
+	dir := t.TempDir()
+	db := testDB(t)
+	const first, second = "the vendor has not shipped the connector firmware", "still waiting on the connector firmware from the vendor"
+	commit := func(host string, c session.Checkpoint) {
+		t.Helper()
+		c.Project, c.HostSession = "kestrel-one", host
+		if err := session.Commit(db, dir, &c); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(1100 * time.Millisecond) // checkpoint filenames are second-resolution
+	}
+	recurring := func() (n int) {
+		t.Helper()
+		insights, _, _, err := Generate(db, dir, "kestrel-one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range insights {
+			if i.Kind == "recurring-blocker" {
+				n++
+			}
+		}
+		return n
+	}
+	commit("conv-1", session.Checkpoint{Next: "first", Blockers: []string{first}})
+	commit("conv-2", session.Checkpoint{Next: "second", Blockers: []string{second}})
+	if recurring() == 0 {
+		t.Fatal("the blocker recurred and was not reported")
+	}
+	st, err := session.ReadStandings(dir, "kestrel-one", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updates []string
+	for _, b := range []string{first, second} {
+		updates = append(updates, "close "+st.Of(session.RefOf(session.KindProblem, b)).ID+": it shipped")
+	}
+	commit("conv-3", session.Checkpoint{Updates: updates})
+	if recurring() != 0 {
+		t.Error("a blocker a session closed is still reported as recurring")
+	}
+}

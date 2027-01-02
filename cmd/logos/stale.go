@@ -72,6 +72,11 @@ func gatherStale(vaultDir string, db *sql.DB, project, scope, dir string) ([]sta
 		return nil, fmt.Errorf("reading %s: %w", session.ReviewedFile, err)
 	}
 
+	st, err := session.ReadStandings(vaultDir, scope, nil)
+	if err != nil {
+		return nil, fmt.Errorf("reading what later sessions settled: %w", err)
+	}
+
 	var out []staleItem
 	seen := map[string]bool{}
 	for _, c := range history {
@@ -82,7 +87,7 @@ func gatherStale(vaultDir string, db *sql.DB, project, scope, dir string) ([]sta
 			}
 			seen[k] = true
 			retired, commit := reviews[k].For(c.TS, c.Git.Commit)
-			if retired {
+			if retired || st.Retired(session.KindDeadEnd, f) {
 				continue
 			}
 			rec := deadend.ParseRecord(textmatch.Flatten(f))

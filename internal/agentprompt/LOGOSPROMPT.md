@@ -16,6 +16,8 @@ write to it before you stop.
    an empty one is honest; `blockers` is what's broken; `failed` is what you
    ruled out and why; `decisions` is "X, because Y"; `intent` is why the task
    matters (once per task wording); `next` is one step.
+   `updates` answers for an earlier entry by its ID, when what you did settles
+   it: `confirm <id>`, `replace <id>: <new wording>`, `close <id>: <reason>`.
 
 ## Structured records
 

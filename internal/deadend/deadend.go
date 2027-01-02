@@ -164,6 +164,23 @@ func readsAsFailure(s string) bool {
 // checkpoint is a directory of small markdown files, milliseconds per hundred.
 const depth = 0
 
+// settledIn answers whether a later session's updates closed or replaced a
+// project's dead end, reading each project's checkpoints once and only when
+// asked. A project that cannot be read has none settled: its rulings are then
+// handed over as recorded, and a warning too many costs less than one too few.
+func settledIn(vaultDir string) func(project, text string) bool {
+	read := map[string]session.Standings{}
+	return func(project, text string) bool {
+		base, _, _ := strings.Cut(project, "/")
+		st, ok := read[base]
+		if !ok {
+			st, _ = session.ReadStandings(vaultDir, base, nil)
+			read[base] = st
+		}
+		return st.Retired(session.KindDeadEnd, text)
+	}
+}
+
 // Collect gathers every recorded dead end. An empty project means the whole
 // vault, which is the interesting case: the approach that failed on one project
 // is often the same approach about to be proposed on another.
@@ -180,6 +197,7 @@ func Collect(vaultDir string, db *sql.DB, project string) ([]Ruling, error) {
 	}
 
 	var out []Ruling
+	settled := settledIn(vaultDir)
 	for _, proj := range projects {
 		history, err := session.History(vaultDir, proj, depth)
 		if err != nil {
@@ -198,7 +216,7 @@ func Collect(vaultDir string, db *sql.DB, project string) ([]Ruling, error) {
 					continue
 				}
 				retired, commit := reviews[session.ReviewKey(f)].For(c.TS, c.Git.Commit)
-				if retired {
+				if retired || settled(proj, f) {
 					continue
 				}
 				rec := ParseRecord(textmatch.Flatten(f))

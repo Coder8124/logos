@@ -63,6 +63,14 @@ Give every decision its reason ("X, because Y"), and state the task's `intent`
 wording inherit it, so state it again if you reword the task. The reasoning is otherwise only in the transcript, and nobody
 resuming should have to reread that.
 
+When the work settled something an earlier session recorded, say so in
+`updates`, using the ID that `recall`, `context` or the save reply shows:
+`confirm d-4f2a91` if you relied on it and it held, `replace d-4f2a91: <new
+decision, because ...>` if it changed, `close q-81c0de: <reason>` if it is
+answered, fixed or no longer true. The save reply may name entries this work
+looks related to. Answer only for the ones you know about; leaving the rest
+alone is fine.
+
 If the user is switching tools — "finish this in Cursor" — use **`handoff`**
 with `to` set, so the record names who it was left for.
 

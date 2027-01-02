@@ -92,3 +92,39 @@ func TestRowsFiledByAnOlderReadingAreFiledAgain(t *testing.T) {
 		t.Errorf("the old row is still served: %q", got[0].Text)
 	}
 }
+
+// A closed dead end is one a later session found no longer true. Warning about
+// it at the next edit would send an agent round something that now works.
+func TestAClosedDeadEndIsNoLongerWarnedAboutAtTheEdit(t *testing.T) {
+	vault := t.TempDir()
+	ix, err := index.Open(vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ix.Close()
+	if err := session.Init(ix.DB); err != nil {
+		t.Fatal(err)
+	}
+	const ruling = "streaming the export — internal/parse/reader.go loads the whole file"
+	if err := session.Commit(ix.DB, vault, &session.Checkpoint{
+		Project: "kestrel", Agent: "claude-code", HostSession: "conv-1", Task: "work", Failed: []string{ruling},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rs, err := AtPath(ix.DB, vault, "kestrel", "internal/parse/reader.go"); err != nil || len(rs) != 1 {
+		t.Fatalf("before it is closed: %v %v", rs, err)
+	}
+	st, err := session.ReadStandings(vault, "kestrel", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Commit(ix.DB, vault, &session.Checkpoint{
+		Project: "kestrel", Agent: "codex", HostSession: "conv-2",
+		Updates: []string{"close " + st.Of(session.RefOf(session.KindDeadEnd, ruling)).ID + ": the reader works in chunks now"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rs, err := AtPath(ix.DB, vault, "kestrel", "internal/parse/reader.go"); err != nil || len(rs) != 0 {
+		t.Errorf("a closed dead end is still warned about: %v %v", rs, err)
+	}
+}

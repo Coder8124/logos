@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/session"
 )
@@ -15,6 +16,7 @@ const cookieDecision = "Sessions use signed cookies, not JWTs, because we need s
 
 // checkpoints commits one checkpoint per list of decisions, oldest first, a
 // minute apart and all in the past, so a memory stored after them is newer.
+// Each is a session of its own.
 func checkpoints(t *testing.T, db *sql.DB, vault string, decisions ...[]string) {
 	t.Helper()
 	checkpointsFrom(t, db, vault, time.Now().Add(-time.Hour), decisions...)
@@ -27,7 +29,8 @@ func checkpointsFrom(t *testing.T, db *sql.DB, vault string, start time.Time, de
 	}
 	for i, ds := range decisions {
 		c := &session.Checkpoint{Project: "kestrel", Agent: "claude-code", Decisions: ds,
-			TS: start.Add(time.Duration(i) * time.Minute).Unix()}
+			HostSession: fmt.Sprintf("conv-%d-%d", start.Unix(), i),
+			TS:          start.Add(time.Duration(i) * time.Minute).Unix()}
 		if err := session.Commit(db, vault, c); err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +49,7 @@ func onlyPending(t *testing.T, db *sql.DB) memory.Memory {
 	return ms[0]
 }
 
-func TestADecisionThreeCheckpointsRecordedIsProposedAsProjectMemoryCitingEachOfThem(t *testing.T) {
+func TestADecisionTwoLaterSessionsRecordedIsProposedAsProjectMemoryCitingEveryCheckpoint(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	checkpoints(t, db, vault,
 		[]string{cookieDecision},
@@ -70,12 +73,12 @@ func TestADecisionThreeCheckpointsRecordedIsProposedAsProjectMemoryCitingEachOfT
 	if n := strings.Count(m.Turn, "sessions/kestrel/"); n != 3 {
 		t.Errorf("proposal cites %d checkpoints, want 3: %q", n, m.Turn)
 	}
-	if say := PromotionReceipt(got); !strings.Contains(say, "1 decision that held across 3 checkpoints") {
+	if say := PromotionReceipt(got); !strings.Contains(say, "1 decision that later sessions confirmed") {
 		t.Errorf("the pass does not announce itself: %q", say)
 	}
 }
 
-func TestADecisionTwoCheckpointsRecordedIsNotProposed(t *testing.T) {
+func TestADecisionOnlyOneLaterSessionRecordedIsNotProposed(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision})
 	got, err := PromoteDecisions(db, vault, "kestrel")
@@ -270,8 +273,8 @@ func TestTwoRelatedDecisionsRecordedTogetherDoNotSupersedeEachOther(t *testing.T
 func TestAReinstatedDecisionSupersedesTheReversalThatReplacedIt(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	start := time.Now().Add(-2 * time.Hour)
-	for _, m := range []int{0, 1, 2} {
-		sittingAt(t, db, vault, start, "conv-1", m, cookieDecision)
+	for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
+		sittingAt(t, db, vault, start, conv, m, cookieDecision)
 	}
 	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
 		t.Fatal(err)
@@ -279,8 +282,8 @@ func TestAReinstatedDecisionSupersedesTheReversalThatReplacedIt(t *testing.T) {
 	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []int{30, 31, 32} {
-		sittingAt(t, db, vault, start, "conv-2", m, jwtReversal)
+	for m, conv := range []string{"conv-2", "conv-2b", "conv-2c"} {
+		sittingAt(t, db, vault, start, conv, 30+m, jwtReversal)
 	}
 	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
 		t.Fatal(err)
@@ -329,7 +332,7 @@ func TestOnlyDecisionsSharingAWordAreComparedForAReversal(t *testing.T) {
 	hist = append(hist,
 		session.Checkpoint{Slug: "s/cookie", TS: 2000, Decisions: []string{cookieDecision}},
 		session.Checkpoint{Slug: "s/jwt", TS: 2001, Decisions: []string{jwtReversal}})
-	_, _, byKey := heldIn(hist)
+	_, _, byKey := heldIn(hist, session.StandingsOf(hist, nil))
 	ix := newAkinIndex(byKey)
 	got := ix.candidates(byKey[session.DecisionKey(cookieDecision)])
 	if len(got) != 1 || got[0].key != session.DecisionKey(jwtReversal) {
@@ -362,8 +365,8 @@ func sittingAt(t *testing.T, db *sql.DB, vault string, start time.Time, host str
 func TestDecisionsFromTwoInterleavedConversationsNeverCorrectEachOther(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	start := time.Now().Add(-2 * time.Hour)
-	for _, m := range []int{0, 1, 2} {
-		sittingAt(t, db, vault, start, "conv-1", m, cookieDecision)
+	for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
+		sittingAt(t, db, vault, start, conv, m, cookieDecision)
 	}
 	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
 		t.Fatal(err)
@@ -372,9 +375,10 @@ func TestDecisionsFromTwoInterleavedConversationsNeverCorrectEachOther(t *testin
 		t.Fatal(err)
 	}
 	sittingAt(t, db, vault, start, "conv-2", 3, jwtReversal)
-	sittingAt(t, db, vault, start, "conv-1", 4, cookieDecision)
-	sittingAt(t, db, vault, start, "conv-2", 5, jwtReversal)
-	sittingAt(t, db, vault, start, "conv-2", 6, jwtReversal)
+	sittingAt(t, db, vault, start, "conv-2b", 4, jwtReversal)
+	sittingAt(t, db, vault, start, "conv-2c", 5, jwtReversal)
+	sittingAt(t, db, vault, start, "conv-1", 6, cookieDecision)
+	sittingAt(t, db, vault, start, "conv-2", 7, jwtReversal)
 	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
 		t.Fatal(err)
 	}
@@ -396,5 +400,122 @@ func TestDecisionsFromTwoInterleavedConversationsNeverCorrectEachOther(t *testin
 	}
 	if standing != 2 {
 		t.Errorf("%d promoted decisions stand, want both: %+v", standing, mems)
+	}
+}
+
+// One session copying its own decision forward agrees with itself.
+func TestADecisionOneSessionRecordedThreeTimesIsNotProposed(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	for m := range 3 {
+		sittingAt(t, db, vault, time.Now().Add(-time.Hour), "conv-1", m, cookieDecision)
+	}
+	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Proposed != 0 {
+		t.Fatalf("proposed %d (%v) on one session's word", got.Proposed, err)
+	}
+}
+
+// saying files a checkpoint of nothing but updates, from a session of its own.
+func saying(t *testing.T, db *sql.DB, vault, host string, at time.Time, updates ...string) {
+	t.Helper()
+	c := &session.Checkpoint{Project: "kestrel", Agent: "codex", HostSession: host, Updates: updates, TS: at.Unix()}
+	if err := session.Commit(db, vault, c); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func idOf(t *testing.T, db *sql.DB, vault, decision string) string {
+	t.Helper()
+	st, err := entries.Standings(db, vault, "kestrel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := st.Of(session.RefOf(session.KindDecision, decision))
+	if s == nil {
+		t.Fatalf("no entry for %q", decision)
+	}
+	return s.ID
+}
+
+func TestADecisionTwoSessionsConfirmedByIDIsProposed(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	start := time.Now().Add(-time.Hour)
+	sittingAt(t, db, vault, start, "conv-1", 0, cookieDecision)
+	id := idOf(t, db, vault, cookieDecision)
+	saying(t, db, vault, "conv-2", start.Add(5*time.Minute), "confirm "+id)
+	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Proposed != 0 {
+		t.Fatalf("proposed %d (%v) after one confirmation, want none", got.Proposed, err)
+	}
+	saying(t, db, vault, "conv-3", start.Add(10*time.Minute), "confirm "+id)
+	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Proposed != 1 {
+		t.Fatalf("proposed %d (%v) after two confirmations, want the decision", got.Proposed, err)
+	}
+	if m := onlyPending(t, db); strings.Count(m.Turn, "sessions/kestrel/") != 3 {
+		t.Errorf("the proposal cites %q, want the decision and both confirmations", m.Turn)
+	}
+}
+
+// The user said yes to the old decision, so an agent's replacement asks them
+// rather than waiting to hold, and the old one stands until they answer.
+func TestReplacingADecisionTheUserAcceptedIsProposedAndTakesEffectOnlyOnTheirYes(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision}, []string{cookieDecision})
+	if _, err := PromoteDecisions(db, vault, "kestrel"); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
+		t.Fatal(err)
+	}
+	saying(t, db, vault, "conv-9", time.Now().Add(-time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
+	got, err := PromoteDecisions(db, vault, "kestrel")
+	if err != nil || got.Proposed != 1 || got.Superseded != 0 {
+		t.Fatalf("a replacement did %+v (%v), want it proposed and nothing superseded", got, err)
+	}
+
+	// The review switch letting it in is not the user agreeing.
+	next := onlyPending(t, db)
+	if err := memory.AcceptAuto(db, next.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Superseded != 0 {
+		t.Fatalf("the review switch superseded %d (%v) the user had accepted", got.Superseded, err)
+	}
+	if err := memory.UndoAuto(db, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Accept(db, next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Superseded != 1 {
+		t.Fatalf("superseded %d (%v) once the user agreed, want the old decision", got.Superseded, err)
+	}
+	if m := onlyAccepted(t, db); !strings.Contains(m.Text, "move to JWTs") {
+		t.Errorf("standing is %q, want the replacement", m.Text)
+	}
+}
+
+// What the review switch accepted nobody has said yes to, so an agent may
+// replace it, and the memory follows once the replacement is let in too.
+func TestReplacingADecisionTheReviewSwitchAcceptedNeedsNoUser(t *testing.T) {
+	db, vault := reviewVault(t, true)
+	checkpoints(t, db, vault, []string{cookieDecision}, []string{cookieDecision}, []string{cookieDecision})
+	for _, step := range []func(){
+		func() {},
+		func() {
+			saying(t, db, vault, "conv-9", time.Now().Add(-time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
+		},
+	} {
+		step()
+		if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Proposed != 1 {
+			t.Fatalf("proposed %d (%v), want 1", got.Proposed, err)
+		}
+		if n, err := AutoReview(db, vault, time.Now()); err != nil || n != 1 {
+			t.Fatalf("the review switch accepted %d (%v), want 1", n, err)
+		}
+	}
+	if got, err := PromoteDecisions(db, vault, "kestrel"); err != nil || got.Superseded != 1 {
+		t.Fatalf("superseded %d (%v), want the replaced decision", got.Superseded, err)
+	}
+	if m := onlyAccepted(t, db); !strings.Contains(m.Text, "move to JWTs") {
+		t.Errorf("standing is %q, want the replacement", m.Text)
 	}
 }

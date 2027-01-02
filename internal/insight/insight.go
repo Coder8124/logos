@@ -181,9 +181,18 @@ func recurringBlockers(vaultDir, project string) (found []Insight, checkpoints, 
 			continue
 		}
 
+		st, err := session.ReadStandings(vaultDir, p, nil)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+
 		var clusters []*cluster
 		for _, cp := range history {
 			for _, blocker := range cp.Blockers {
+				// Somebody did come back to it.
+				if st.Retired(session.KindProblem, blocker) {
+					continue
+				}
 				var hit *cluster
 				for _, c := range clusters {
 					if blockerAkin(blocker, c.text) {

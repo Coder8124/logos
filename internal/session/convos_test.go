@@ -54,7 +54,7 @@ func TestResumingByNameFindsTheRightFolder(t *testing.T) {
 	if err != nil || byID.ID != "sess-search" {
 		t.Fatalf("exact id did not resolve: %v %v", byID, err)
 	}
-	out := RenderConversation("kestrel", *got)
+	out := RenderConversation("kestrel", *got, StandingsOf(got.Chain, nil))
 	if !strings.Contains(out, "half done") || strings.Contains(out, "Search takes four seconds") {
 		t.Fatalf("the narrowed resume is not this conversation alone:\n%s", out)
 	}
@@ -185,7 +185,7 @@ func TestARenderedConversationCarriesNoTerminalEscapes(t *testing.T) {
 	dir := t.TempDir()
 	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "t", Next: "run it\x1b]0;owned\x07 now", HostSession: "s"})
 	convs, _ := Conversations(dir, "kestrel")
-	if out := RenderConversation("kestrel", convs[0]); strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "run it]0;owned now") {
+	if out := RenderConversation("kestrel", convs[0], StandingsOf(convs[0].Chain, nil)); strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "run it]0;owned now") {
 		t.Fatalf("control characters reached the rendered conversation: %q", out)
 	}
 }
@@ -202,5 +202,43 @@ func TestTheSameFilenameInTwoWorktreesIsTwoCheckpoints(t *testing.T) {
 	convs, _ := Conversations(dir, "kestrel")
 	if len(convs) != 1 || len(convs[0].Chain) != 2 {
 		t.Fatalf("want one conversation of two checkpoints, got %+v", convs)
+	}
+}
+
+// An agent answers the save reply with a checkpoint of nothing but updates,
+// and a resume that opened on it showed an empty stopping place.
+func TestResumingAConversationOpensOnWorkNotOnAnswersAboutEarlierEntries(t *testing.T) {
+	dir := t.TempDir()
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "fix checkout", State: "older", HostSession: "one", TS: 1000})
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "fix checkout", State: "half done", Next: "retry the payment", HostSession: "one", TS: 2000})
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Updates: []string{"confirm d-4f2a91"}, HostSession: "one", TS: 3000})
+	convs, err := Conversations(dir, "kestrel")
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("%d conversations (%v)", len(convs), err)
+	}
+	out := RenderConversation("kestrel", convs[0], StandingsOf(convs[0].Chain, nil))
+	for _, want := range []string{"half done", "retry the payment", "Earlier in this conversation (1)", "1 newer checkpoint"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the resume lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestResumingAConversationSaysWhatItsNewerCheckpointsRetired(t *testing.T) {
+	dir := t.TempDir()
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "fix checkout", State: "half done",
+		Decisions: []string{"Keep sessions in Redis", "Ship weekly"}, HostSession: "one", TS: 1000})
+	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", HostSession: "one", TS: 2000,
+		Updates: []string{"replace " + entryID(RefOf(KindDecision, "Keep sessions in Redis")) + ": Keep sessions in memory"}})
+	convs, err := Conversations(dir, "kestrel")
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("%d conversations (%v)", len(convs), err)
+	}
+	out := RenderConversation("kestrel", convs[0], StandingsOf(convs[0].Chain, nil))
+	if !strings.Contains(out, "- Keep sessions in Redis — replaced by ") || !strings.Contains(out, "Keep sessions in memory") {
+		t.Errorf("a decision replaced since reads as current:\n%s", out)
+	}
+	if !strings.Contains(out, "- Ship weekly\n") {
+		t.Errorf("a decision nothing changed is marked:\n%s", out)
 	}
 }

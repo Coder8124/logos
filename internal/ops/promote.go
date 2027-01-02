@@ -4,17 +4,20 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/session"
 	"github.com/Coder8124/logos/internal/textmatch"
 )
 
-// DecisionHolds is how many checkpoints have to record a decision before it is
-// proposed as project memory. Once is a choice; agents copying it forward into
-// a third checkpoint is the project treating it as settled.
-const DecisionHolds = 3
+// DecisionHolds is how many later sessions have to say a decision still holds,
+// by confirming it or by recording it again, before it is proposed as project
+// memory. Sessions, not checkpoints: one session copying its own decision
+// forward three times is one opinion.
+const DecisionHolds = 2
 
 // checkpointsRef is how a promoted decision cites the checkpoints it came
 // from, in the Turn field a transcript-made proposal cites its turn in: the
@@ -26,6 +29,8 @@ const checkpointsRef = "checkpoints:"
 type Promotion struct {
 	Proposed   int // decisions put in the review queue as project memory
 	Superseded int // promoted decisions a later accepted one reversed
+	Closed     int // promoted decisions a session closed, left out of recall
+	Reopened   int // closed ones that stand again, back in recall
 }
 
 // decided is one decision as a checkpoint recorded it, keyed and tokenised
@@ -44,6 +49,11 @@ type held struct {
 	conv        []string        // each slug's host conversation, "" when the host named none
 	in          map[string]bool // slugs as a set: were two ever recorded together
 	first, last int64
+
+	// confirmed is the checkpoints that said it still holds without recording
+	// it again. They count for keeping it, in and last, and never as taking a
+	// question up: confirming one decision says nothing against its neighbour.
+	confirmed []string
 }
 
 // PromoteDecisions turns the decisions that hold on a project into proposed
@@ -78,38 +88,130 @@ func PromoteDecisions(db *sql.DB, vaultDir, project string) (Promotion, error) {
 		met[session.DecisionKey(t)] = true
 	}
 
-	per, order, byKey := heldIn(hist)
+	base, _, _ := strings.Cut(project, "/")
+	accepted, err := entries.Accepted(db, base)
+	if err != nil {
+		return done, err
+	}
+	st, err := session.ReadStandings(vaultDir, project, accepted)
+	if err != nil {
+		return done, err
+	}
+	mems, err := promotedMemories(db, project)
+	if err != nil {
+		return done, err
+	}
+	at := map[string]int64{}
+	for _, c := range hist {
+		at[c.Slug] = c.TS
+	}
+	per, _, byKey := heldIn(hist, st)
 
 	var failed []error
-	for _, k := range order {
-		h := byKey[k]
-		if len(h.slugs) < DecisionHolds || met[k] || reversedAfter(hist, per, h) {
-			continue
+	propose := func(s *session.Standing) {
+		if met[s.Ref.Key] {
+			return
 		}
-		text := decisionWording(h.text)
+		met[s.Ref.Key] = true
+		slugs := slices.Clone(s.Slugs)
+		slices.Reverse(slugs) // newest first
+		text := decisionWording(s.Text)
 		m := memory.Memory{
 			Text: text, Kind: memory.Context, Project: project, Source: memory.SourceCheckpoints,
-			Salience: 0.7, Quarantined: true, Turn: checkpointsRef + strings.Join(h.slugs, ","),
+			Salience: 0.7, Quarantined: true, Turn: checkpointsRef + strings.Join(slugs, ","),
 		}
 		r, err := memory.Store(db, nil, "", &m)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("could not propose %q: %w", text, err))
-			continue
-		}
-		if r.Outcome == memory.EvQuarantined {
+		} else if r.Outcome == memory.EvQuarantined {
 			done.Proposed++
 		}
 	}
-	n, err := supersedeReversed(db, project, byKey)
+	for _, s := range st.All() {
+		// The newest of its checkpoints that is this project's own: a linked
+		// worktree saying it last must not hide that it was said here.
+		var last int64
+		recent := false
+		for i := len(s.Slugs) - 1; i >= 0 && !recent; i-- {
+			last, recent = at[s.Slugs[i]]
+		}
+		if s.Ref.Kind != session.KindDecision || len(s.Held) < DecisionHolds || !recent ||
+			s.Retired() || s.Status == session.StatusDisputed || met[s.Ref.Key] {
+			continue
+		}
+		h := &held{decided: decided{key: s.Ref.Key, text: s.Text, subject: textmatch.Subject(s.Text)}, last: last}
+		if !reversedAfter(hist, per, h) {
+			propose(s)
+		}
+	}
+	// What replaced a decision that is project memory is proposed at once: the
+	// old one stands in memory until somebody answers, so waiting for the new
+	// one to hold would leave the project remembering what it dropped.
+	for _, m := range mems {
+		if next := st.Successor(st.Of(session.RefOf(session.KindDecision, m.Text))); next != nil {
+			propose(next)
+		}
+	}
+	// One a session closed with nothing in its place would otherwise be recalled
+	// as current. Only ever one the review switch let in: closing what the user
+	// accepted is a dispute, not a close. Excluded and not forgotten, so it is
+	// still listed and the user can bring it back by pinning it.
+	standing := mems[:0:0]
+	for _, m := range mems {
+		s := st.Of(session.RefOf(session.KindDecision, m.Text))
+		if s == nil || s.Status != session.StatusClosed || m.Pin == memory.PinAlways {
+			// Closed once and standing again. Lifted only when it was a close
+			// that left it out.
+			if m.Pin == memory.PinNever && s != nil && !s.Retired() {
+				ours, err := memory.ExcludedAsClosed(db, m.ID)
+				if err == nil && ours {
+					err = memory.Unpin(db, m.ID)
+				}
+				if err != nil {
+					failed = append(failed, fmt.Errorf("could not bring memory #%d back into recall: %w", m.ID, err))
+				} else if ours {
+					m.Pin = memory.PinNone
+					done.Reopened++
+				}
+			}
+			standing = append(standing, m)
+			continue
+		}
+		if m.Pin == memory.PinNever {
+			continue
+		}
+		if err := memory.ExcludeClosed(db, m.ID); err != nil {
+			failed = append(failed, fmt.Errorf("could not leave closed memory #%d out of recall: %w", m.ID, err))
+			continue
+		}
+		done.Closed++
+	}
+	n, err := supersedeReversed(db, standing, byKey, st, accepted)
 	done.Superseded = n
 	return done, errors.Join(append(failed, err)...)
+}
+
+// promotedMemories is the project's standing memories that came from its
+// checkpoints.
+func promotedMemories(db *sql.DB, project string) ([]memory.Memory, error) {
+	mems, err := memory.AllInProject(db, project)
+	if err != nil {
+		return nil, err
+	}
+	var out []memory.Memory
+	for _, m := range mems {
+		if m.Source == memory.SourceCheckpoints && m.Project == project {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // heldIn groups a history's decisions by key: each checkpoint's decisions, the
 // keys in the order they were first met newest first, and each key's held.
 // Shared with the ledger, so what it strikes through as reversed and what this
 // pass supersedes are one reading of the same checkpoints.
-func heldIn(hist []session.Checkpoint) (per [][]decided, order []string, byKey map[string]*held) {
+func heldIn(hist []session.Checkpoint, st session.Standings) (per [][]decided, order []string, byKey map[string]*held) {
 	per = make([][]decided, len(hist))
 	byKey = map[string]*held{}
 	for i, c := range hist { // newest first
@@ -126,6 +228,23 @@ func heldIn(hist []session.Checkpoint) (per [][]decided, order []string, byKey m
 			h.conv = append(h.conv, c.HostSession)
 			h.in[c.Slug] = true
 			h.first = c.TS
+		}
+	}
+	at := map[string]int64{}
+	for _, c := range hist {
+		at[c.Slug] = c.TS
+	}
+	for k, h := range byKey {
+		s := st.Of(session.EntryRef{Kind: session.KindDecision, Key: k})
+		if s == nil {
+			continue
+		}
+		for _, slug := range s.Slugs {
+			if ts, here := at[slug]; here && !h.in[slug] {
+				h.in[slug] = true
+				h.confirmed = append(h.confirmed, slug)
+				h.last = max(h.last, ts)
+			}
 		}
 	}
 	return per, order, byKey
@@ -309,34 +428,39 @@ func reversedAfter(hist []session.Checkpoint, per [][]decided, h *held) bool {
 // decisions agents copy forward together, or two sittings each carrying their
 // own, are both standing, and neither replaces the other.
 //
+// A replacement an agent named outright (Standings.Successor) needs none of
+// that inference. Either way, one the user accepted gives way only to another
+// the user accepted, never to one the review switch let in.
+//
 // Through Correct, which folds the old memory into the reversal with its uid
 // named, never edited in place: what the project used to hold stays on record
 // as what it used to hold.
-func supersedeReversed(db *sql.DB, project string, byKey map[string]*held) (int, error) {
-	mems, err := memory.AllInProject(db, project)
-	if err != nil {
-		return 0, err
-	}
+func supersedeReversed(db *sql.DB, mems []memory.Memory, byKey map[string]*held, st session.Standings, accepted map[string]bool) (int, error) {
 	type promoted struct {
-		m memory.Memory
-		h *held
+		m   memory.Memory
+		key string
+		h   *held // nil when no recent checkpoint records it
 	}
 	var ps []promoted
 	for _, m := range mems {
-		if m.Source != memory.SourceCheckpoints || m.Project != project {
-			continue
-		}
-		if h := byKey[session.DecisionKey(m.Text)]; h != nil {
-			ps = append(ps, promoted{m, h})
-		}
+		k := session.DecisionKey(m.Text)
+		ps = append(ps, promoted{m, k, byKey[k]})
 	}
 	var n int
 	var failed []error
 	gone := map[int64]bool{}
 	for _, old := range ps {
+		next := st.Successor(st.Of(session.EntryRef{Kind: session.KindDecision, Key: old.key}))
 		var by *promoted
 		for i, r := range ps {
-			if r.m.ID == old.m.ID || gone[r.m.ID] || !replaces(old.h, r.h) {
+			if r.m.ID == old.m.ID || gone[r.m.ID] || (accepted[old.key] && !accepted[r.key]) {
+				continue
+			}
+			if next != nil && next.Ref.Key == r.key {
+				by = &ps[i]
+				break
+			}
+			if old.h == nil || r.h == nil || !replaces(old.h, r.h) {
 				continue
 			}
 			if by == nil || saidLater(r.h, by.h) {
@@ -364,12 +488,20 @@ func supersedeReversed(db *sql.DB, project string, byKey map[string]*held) (int,
 func PromotionReceipt(p Promotion) string {
 	var said []string
 	if p.Proposed > 0 {
-		said = append(said, fmt.Sprintf("%d %s that held across %d checkpoints proposed as project memory (`logos review`)",
-			p.Proposed, plural(p.Proposed, "decision", "decisions"), DecisionHolds))
+		said = append(said, fmt.Sprintf("%d %s that later sessions confirmed, or that would replace one in memory, proposed as project memory (`logos review`)",
+			p.Proposed, plural(p.Proposed, "decision", "decisions")))
 	}
 	if p.Superseded > 0 {
 		said = append(said, fmt.Sprintf("%d promoted %s superseded by a later one that reversed it",
 			p.Superseded, plural(p.Superseded, "decision", "decisions")))
+	}
+	if p.Closed > 0 {
+		said = append(said, fmt.Sprintf("%d promoted %s closed by a session, no longer recalled (`logos memory pin <id>` brings one back)",
+			p.Closed, plural(p.Closed, "decision", "decisions")))
+	}
+	if p.Reopened > 0 {
+		said = append(said, fmt.Sprintf("%d promoted %s a session had closed and another took up, recalled again",
+			p.Reopened, plural(p.Reopened, "decision", "decisions")))
 	}
 	if len(said) == 0 {
 		return ""

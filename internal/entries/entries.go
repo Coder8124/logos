@@ -13,6 +13,7 @@
 package entries
 
 import (
+	"database/sql"
 	"fmt"
 	"path"
 	"sort"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/Coder8124/logos/internal/deadend"
 	"github.com/Coder8124/logos/internal/gitstate"
+	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/session"
 	"github.com/Coder8124/logos/internal/text"
 	"github.com/Coder8124/logos/internal/textmatch"
@@ -39,11 +41,16 @@ const (
 
 // Entry is one recorded thing, as its newest checkpoint worded it.
 type Entry struct {
-	Kind    Kind   `json:"kind"`
-	Text    string `json:"text"`
-	Project string `json:"project"`
-	Agent   string `json:"agent,omitempty"`
-	When    int64  `json:"when"`
+	Kind Kind `json:"kind"`
+	// ID is what a checkpoint's updates call it. Status is where it stands,
+	// and Note why, when it was replaced, closed or disputed.
+	ID      string         `json:"id"`
+	Status  session.Status `json:"status"`
+	Note    string         `json:"note,omitempty"`
+	Text    string         `json:"text"`
+	Project string         `json:"project"`
+	Agent   string         `json:"agent,omitempty"`
+	When    int64          `json:"when"`
 	// Source is the newest checkpoint that recorded it, and Times how many did.
 	Source string `json:"source"`
 	Times  int    `json:"times"`
@@ -51,6 +58,7 @@ type Entry struct {
 	// recorded: a reason to say so, never to drop it. See MarkDrift.
 	Drift *gitstate.Drift `json:"drift,omitempty"`
 
+	ref    session.EntryRef
 	commit string
 	anchor string
 	raw    string
@@ -59,8 +67,15 @@ type Entry struct {
 	search string
 }
 
+// Retired is whether a later session replaced or closed the entry.
+func (e Entry) Retired() bool {
+	return e.Status == session.StatusReplaced || e.Status == session.StatusClosed
+}
+
 // Options narrows Collect.
 type Options struct {
+	// DB is asked which decisions the user accepted; nil asks nobody.
+	DB *sql.DB
 	// Project is whose entries to read, linked worktrees included. "" reads
 	// every project.
 	Project string
@@ -97,12 +112,48 @@ func Collect(vaultDir string, opt Options) ([]Entry, []string, error) {
 	at := map[key]int{}
 	var out []Entry
 	var unread []string
+	// Where entries stand is worked out from a project's whole history, before
+	// Keep: what one checkpoint closed is closed whoever is asking.
+	hists := map[string][]session.Checkpoint{}
+	whole := map[string][]session.Checkpoint{}
 	for _, sc := range scopes {
 		hist, err := session.History(vaultDir, sc, 0)
 		if err != nil {
 			return nil, nil, fmt.Errorf("reading %s's checkpoints: %w", sc, err)
 		}
 		unread = append(unread, session.Skipped(vaultDir, sc, hist)...)
+		base, _, _ := strings.Cut(sc, "/")
+		hists[sc], whole[base] = hist, append(whole[base], hist...)
+	}
+	// Asked from inside a linked worktree, the rest of the project is not
+	// listed but still counts: the session that closed an entry recorded here
+	// may have worked in the main checkout.
+	if base, _, linked := strings.Cut(opt.Project, "/"); linked {
+		rest, err := session.WithWorktrees(vaultDir, base)
+		if err != nil {
+			return nil, nil, fmt.Errorf("listing checkpoints: %w", err)
+		}
+		for _, sc := range rest {
+			if _, read := hists[sc]; read {
+				continue
+			}
+			hist, err := session.History(vaultDir, sc, 0)
+			if err != nil {
+				return nil, nil, fmt.Errorf("reading %s's checkpoints: %w", sc, err)
+			}
+			whole[base] = append(whole[base], hist...)
+		}
+	}
+	standings := map[string]session.Standings{}
+	for base, all := range whole {
+		accepted, err := Accepted(opt.DB, base)
+		if err != nil {
+			return nil, nil, err
+		}
+		standings[base] = session.StandingsOf(all, accepted)
+	}
+	for _, sc := range scopes {
+		hist := hists[sc]
 		if opt.Keep != nil {
 			hist = opt.Keep(hist)
 		}
@@ -116,6 +167,7 @@ func Collect(vaultDir string, opt Options) ([]Entry, []string, error) {
 		project, _, _ := strings.Cut(sc, "/")
 		for _, c := range hist {
 			add := func(kind Kind, k string, e Entry) {
+				e.ref = session.EntryRef{Kind: session.EntryKind(kind), Key: k}
 				e.Kind, e.Project, e.Agent, e.When, e.Source, e.Times = kind, project, c.Agent, c.TS, c.Slug, 1
 				id := key{project, string(kind), k}
 				i, seen := at[id]
@@ -168,6 +220,14 @@ func Collect(vaultDir string, opt Options) ([]Entry, []string, error) {
 			}
 		}
 	}
+	for i := range out {
+		st := standings[out[i].Project]
+		s := st.Of(out[i].ref)
+		if s == nil {
+			continue
+		}
+		out[i].ID, out[i].Status, out[i].Note = s.ID, s.Status, st.Note(s)
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].When != out[j].When {
 			return out[i].When > out[j].When
@@ -175,6 +235,46 @@ func Collect(vaultDir string, opt Options) ([]Entry, []string, error) {
 		return out[i].Source > out[j].Source
 	})
 	return out, unread, nil
+}
+
+// Accepted is the decisions of a project, by session.DecisionKey, that the
+// user accepted in review.
+func Accepted(db *sql.DB, project string) (map[string]bool, error) {
+	if db == nil {
+		return nil, nil
+	}
+	texts, err := memory.AcceptedDecisions(db, project)
+	if err != nil {
+		return nil, fmt.Errorf("reading which decisions were accepted: %w", err)
+	}
+	out := map[string]bool{}
+	for _, t := range texts {
+		out[session.DecisionKey(t)] = true
+	}
+	return out, nil
+}
+
+// Standings is where every entry of a project stands, with what the user
+// accepted in review taken into account.
+func Standings(db *sql.DB, vaultDir, project string) (session.Standings, error) {
+	base, _, _ := strings.Cut(project, "/")
+	accepted, err := Accepted(db, base)
+	if err != nil {
+		return session.Standings{}, err
+	}
+	return session.ReadStandings(vaultDir, base, accepted)
+}
+
+// RenderConversation is session.RenderConversation with every entry marked as
+// the whole project has it: what the user accepted, and what another
+// conversation replaced, are not in this one's checkpoints.
+func RenderConversation(db *sql.DB, vaultDir, project string, c session.Conversation) string {
+	st, err := Standings(db, vaultDir, project)
+	if err != nil {
+		return session.RenderConversation(project, c, session.StandingsOf(c.Chain, nil)) +
+			fmt.Sprintf("\n_Could not work out which entries the rest of the project replaced or closed (%s), so only this conversation's own updates are marked._\n", untrusted.Inline(err.Error()))
+	}
+	return session.RenderConversation(project, c, st)
 }
 
 func plain(add func(Kind, string, Entry), kind Kind, raw, key string) {
@@ -207,7 +307,7 @@ func MarkDrift(es []Entry, dir string) {
 // meant to cost about what one paragraph does; a few recorded ones are a page.
 const LineCap = 400
 
-// Line renders an entry as one bullet: when, what kind, the words, and the
+// Line renders an entry as one bullet: what kind, its ID, when, the words, and the
 // checkpoint they came from. here is the project asked about, so an entry from
 // another one says so. Inline, because it is some earlier agent's text and one
 // with a newline and a heading in it would read as Logos's own.
@@ -224,8 +324,18 @@ func (e Entry) Line(here string, limit int) string {
 	if e.Times > 1 {
 		seen = fmt.Sprintf(", newest of %d", e.Times)
 	}
-	line := fmt.Sprintf("- (%s, %s%s) %s [checkpoint %s%s]", e.Kind, when, from,
+	kind, status := string(e.Kind), ""
+	if e.ID != "" {
+		kind += " " + e.ID
+	}
+	if e.Status != "" && e.Status != session.StatusNew {
+		status = ", " + string(e.Status)
+	}
+	line := fmt.Sprintf("- (%s, %s%s%s) %s [checkpoint %s%s]", kind, when, status, from,
 		text.Ellipsize(untrusted.Inline(e.Text), limit), untrusted.Inline(path.Base(e.Source)), seen)
+	if e.Note != "" {
+		line += " ⚠ " + untrusted.Inline(e.Note)
+	}
 	if e.Drift != nil {
 		line += " ⚠ " + untrusted.Inline(e.Drift.Note())
 	}

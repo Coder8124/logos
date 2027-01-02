@@ -96,6 +96,7 @@ func AtPath(db *sql.DB, vaultDir, project, rel string) ([]Ruling, error) {
 
 	var out []Ruling
 	seen := map[string]bool{}
+	settled := settledIn(vaultDir)
 	for rows.Next() {
 		var scope, file, name, raw, agent, sha string
 		var ts int64
@@ -112,6 +113,9 @@ func AtPath(db *sql.DB, vaultDir, project, rel string) ([]Ruling, error) {
 			continue // one ruling naming both reader.go and its path is one ruling
 		}
 		seen[slug+"\x00"+raw] = true
+		if settled(scope, raw) {
+			continue
+		}
 		rec := ParseRecord(raw)
 		out = append(out, Ruling{
 			Text: rec.Route, Project: scope, Agent: agent, When: ts, Slug: slug,

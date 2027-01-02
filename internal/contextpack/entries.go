@@ -87,7 +87,7 @@ func (p *Pack) findEntries(ix *index.Index, embed *provider.Provider, model stri
 	if !req.Entries || p.scope() == "" || ix.Vault == "" || onlyResumes(req.Task, p.scope()) || asksPosition(req.Task) {
 		return
 	}
-	opt := entries.Options{Project: p.scope()}
+	opt := entries.Options{Project: p.scope(), DB: ix.DB}
 	if req.Dir != "" {
 		opt.Keep = func(all []session.Checkpoint) []session.Checkpoint {
 			kept, _ := sameRepository(all, req.Dir)

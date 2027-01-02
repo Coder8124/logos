@@ -65,13 +65,13 @@ func TestTheLedgerRebuildsIdenticallyFromCheckpointsAlone(t *testing.T) {
 		session.Checkpoint{Decisions: []string{cookieDecision, "Deploys go through staging first"}, Questions: []string{"Do we need refresh tokens?"}},
 		session.Checkpoint{Decisions: []string{jwtDecision}, Failed: []string{"route: sticky sessions | observation: the balancer drops them | layer: environment"}},
 	)
-	first, err := WriteLedger(vault, "kestrel", "")
+	first, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := readLedger(t, vault, first)
 
-	again, err := WriteLedger(vault, "kestrel", "")
+	again, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestTheLedgerRebuildsIdenticallyFromCheckpointsAlone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rebuilt, err := WriteLedger(fresh, "kestrel", "")
+	rebuilt, err := WriteLedger(fresh, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestAnOldRuledOutApproachStaysInTheLedgerUntilItsFilesChange(t *testing.T) 
 	}
 	ledgerCheckpoints(t, db, vault, time.Now().AddDate(-1, 0, 0), cps...)
 
-	l, err := WriteLedger(vault, "kestrel", repo)
+	l, err := WriteLedger(vault, "kestrel", repo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestAnOldRuledOutApproachStaysInTheLedgerUntilItsFilesChange(t *testing.T) 
 	}
 
 	commitFile(t, repo, "other.go", "package p\n\nvar x = 1\n")
-	if l, err = WriteLedger(vault, "kestrel", repo); err != nil {
+	if l, err = WriteLedger(vault, "kestrel", repo, nil); err != nil {
 		t.Fatal(err)
 	}
 	if text = readLedger(t, vault, l); strings.Contains(text, "may no longer hold") {
@@ -150,7 +150,7 @@ func TestAnOldRuledOutApproachStaysInTheLedgerUntilItsFilesChange(t *testing.T) 
 	}
 
 	commitFile(t, repo, "parser.go", "package p\n\nfunc parse() {}\n")
-	if l, err = WriteLedger(vault, "kestrel", repo); err != nil {
+	if l, err = WriteLedger(vault, "kestrel", repo, nil); err != nil {
 		t.Fatal(err)
 	}
 	text = readLedger(t, vault, l)
@@ -191,7 +191,7 @@ func TestTheLedgerNeverDeletesOrRewritesACheckpoint(t *testing.T) {
 	}
 
 	for range 2 {
-		if _, err := WriteLedger(vault, "kestrel", ""); err != nil {
+		if _, err := WriteLedger(vault, "kestrel", "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -229,7 +229,7 @@ func TestAReversedDecisionIsStruckThroughAndLinkedToItsReplacement(t *testing.T)
 	}
 	reversedIn := strings.TrimPrefix(hist[1].Slug, "sessions/kestrel/") + ".md" // the third, oldest first
 
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestEveryLedgerLineCitesTheCheckpointItCameFrom(t *testing.T) {
 		session.Checkpoint{Decisions: []string{cookieDecision, jwtDecision}},
 		session.Checkpoint{Decisions: []string{jwtDecision}, Questions: []string{"Is the beta flag needed?", "Who owns delta?"}},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestLedgerTextFromACheckpointIsRenderedNotObeyed(t *testing.T) {
 			Questions: []string{"--- \ntype: note\n---"},
 		},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestTheLedgerSaysWhatWasRecordedNotWhatAlwaysHolds(t *testing.T) {
 		session.Checkpoint{Decisions: []string{cookieDecision}, Failed: []string{"Redis session store: unreachable"}, Questions: []string{"Refresh tokens?"}},
 		session.Checkpoint{Decisions: []string{jwtDecision}},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestARulingRetiredInReviewIsStruckNotDropped(t *testing.T) {
 	if err := session.Retire(vault, "kestrel", "Redis session store: unreachable"); err != nil {
 		t.Fatal(err)
 	}
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestALedgerThatCannotBeWrittenIsReportedNotReceipted(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(vault, session.CheckpointDir, "kestrel", session.LedgerFile, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err == nil {
 		t.Fatalf("the write failed but reported success: %q", LedgerReceipt(l))
 	}
@@ -423,7 +423,7 @@ func TestALedgerThatCannotBeWrittenIsReportedNotReceipted(t *testing.T) {
 
 func TestAProjectWithNoCheckpointsGetsNoLedger(t *testing.T) {
 	_, vault := reviewVault(t, false)
-	if _, err := WriteLedger(vault, "kestrel", ""); err == nil {
+	if _, err := WriteLedger(vault, "kestrel", "", nil); err == nil {
 		t.Fatal("a ledger was written for a project with no checkpoints")
 	}
 	if _, err := os.Stat(filepath.Join(vault, session.CheckpointDir, "kestrel", session.LedgerFile)); err == nil {
@@ -473,7 +473,7 @@ func TestTheLedgerJudgesAReversalOverTheSameCheckpointsPromoteReads(t *testing.T
 		}
 	}
 
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestADecisionReinstatedAfterItsReversalStandsAndTheReversalIsStruck(t *test
 		session.Checkpoint{HostSession: "conv-2", Decisions: []string{jwtDecision}},
 		session.Checkpoint{HostSession: "conv-3", Decisions: []string{cookieDecision}},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +517,7 @@ func TestAPlaceholderUnderDecisionsIsNotADecisionInForce(t *testing.T) {
 		session.Checkpoint{Decisions: []string{"None this session"}, Failed: []string{"Redis session store: the edge cannot reach it"}},
 		session.Checkpoint{Decisions: []string{"None this session", jwtDecision}},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestALeadingListMarkerOrBacktickInACheckpointCannotForgeLedgerStructure(t *
 			Failed:    []string{"Wrap it in `code so the citation hides"},
 		},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +581,7 @@ func TestTheLedgerReadsTheCheckpointsOfTheProjectsLinkedWorktrees(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +616,7 @@ func TestTheLedgerStrikesNeitherDecisionOfTwoInterleavedConversations(t *testing
 		session.Checkpoint{HostSession: "conv-1", Decisions: []string{cookieDecision}},
 		session.Checkpoint{HostSession: "conv-1", Decisions: []string{cookieDecision}},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestEmphasisPipesAndEntitiesInACheckpointRenderAsTheirOwnCharacters(t *test
 	ledgerCheckpoints(t, db, vault, time.Now().Add(-time.Hour),
 		session.Checkpoint{Decisions: []string{"Keep **bold** and _snake_case_ | a pipe &lt;tag&gt;"}},
 	)
-	l, err := WriteLedger(vault, "kestrel", "")
+	l, err := WriteLedger(vault, "kestrel", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

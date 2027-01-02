@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Coder8124/logos/internal/deadend"
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/gitstate"
 	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/ops"
@@ -55,9 +56,20 @@ func runShow(args []string) error {
 		}
 	}
 
-	cp, err := session.Latest(ix.Vault, project)
+	cp, err := session.LastWork(ix.Vault, project)
 	if err != nil {
 		return fmt.Errorf("reading the last checkpoint for %s: %w", project, err)
+	}
+	// What later sessions settled is not where work stands, so it is left out
+	// here as it is from resume, and counted.
+	var settled int
+	var settledErr error
+	if cp != nil {
+		st, err := entries.Standings(ix.DB, ix.Vault, project)
+		if settledErr = err; err == nil {
+			kept, out := st.Prune(*cp)
+			cp, settled = &kept, len(out)
+		}
 	}
 	notes, err := session.Uncommitted(ix.DB, project)
 	if err != nil {
@@ -85,6 +97,12 @@ func runShow(args []string) error {
 	dir := dirFor(project)
 	fmt.Printf("%s — read from %s\n", project, ix.Vault)
 	showCheckpoint(cp, dir)
+	if settled > 0 {
+		fmt.Printf("  · %d %s later sessions replaced or closed, left out\n", settled, plural2(settled, "entry", "entries"))
+	}
+	if settledErr != nil {
+		fmt.Printf("  · could not work out what later sessions replaced or closed, so all is shown — %v\n", settledErr)
+	}
 	showNotesSince(notes)
 
 	shown := rulings

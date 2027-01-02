@@ -215,3 +215,39 @@ func TestTheModelDoesNotAddPastASmallerNumberAskedFor(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEntryThatStandsIsNotCutToMakeRoomForReplacedOnes(t *testing.T) {
+	stands := Entry{Kind: "decision", Text: "Cache pages on disk", Status: session.StatusNew}
+	gone := func(text string) Entry { return Entry{Kind: "decision", Text: text, Status: session.StatusReplaced} }
+	es := []Entry{
+		gone("Cache invoice pages in Redis"),
+		gone("Cache invoice pages in Redis for an hour"),
+		stands,
+	}
+	for i := range es {
+		es[i].search = es[i].Text
+	}
+	got := Search(es, "where do we cache invoice pages", 2)
+	if len(got) != 2 || got[0].Text != stands.Text {
+		t.Errorf("the entry that stands is not first of two:\n%s", texts(got))
+	}
+}
+
+func TestAWorktreeSeesThatTheMainCheckoutClosedItsEntry(t *testing.T) {
+	const q = "Why does the importer drop the last row?"
+	ix := vaultWith(t, session.Checkpoint{Project: "kestrel/tree", HostSession: "conv-1", Questions: []string{q}})
+	st, err := Standings(nil, ix.Vault, "kestrel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := session.Checkpoint{Project: "kestrel", Agent: "codex", HostSession: "conv-2",
+		Decisions: []string{"Only the main checkout said this"},
+		Updates:   []string{"close " + st.Of(session.RefOf(session.KindQuestion, q)).ID + ": the header was counted twice"}}
+	if err := session.Commit(ix.DB, ix.Vault, &c); err != nil {
+		t.Fatal(err)
+	}
+	es := collect(t, ix, "kestrel/tree")
+	if len(es) != 1 || es[0].Status != session.StatusClosed {
+		t.Errorf("want only the worktree's question, closed: %+v", es)
+	}
+}
