@@ -30,6 +30,7 @@ func TestAListSentAsTextKeepsEachItemWhole(t *testing.T) {
 		{"a flag is not a bullet", "commands", "--no-verify was used", []string{"--no-verify was used"}},
 		{"paths after a bullet", "files", "- internal/x.go\n.github/workflows/ci.yml\ncmd/main.go", []string{"internal/x.go", ".github/workflows/ci.yml", "cmd/main.go"}},
 		{"commands after a bullet", "commands", "- go vet ./cmd\n./scripts/check.sh\ngo test ./...", []string{"go vet ./cmd", "./scripts/check.sh", "go test ./..."}},
+		{"a command that wraps", "commands", "- docker run --rm \\\nmyimage go test ./...\n- go vet ./... &&\ngo test ./...\ngofmt -l .", []string{"docker run --rm myimage go test ./...", "go vet ./... && go test ./...", "gofmt -l ."}},
 		{"an indented command", "commands", "- go test\n  ./cmd", []string{"go test ./cmd"}},
 		{"files are still cut", "files", "a.go; b.go\nc.go", []string{"a.go", "b.go", "c.go"}},
 		{"two records on a line", "failed", "route: x | observation: y; route: z | observation: w", []string{"route: x | observation: y", "route: z | observation: w"}},
