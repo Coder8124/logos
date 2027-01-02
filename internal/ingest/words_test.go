@@ -93,7 +93,9 @@ func TestAQuoteThatCouldNotBeCheckedSaysWhy(t *testing.T) {
 		conversation(t, tc.err, user("no servers, ever"))
 		c := &session.Checkpoint{HostSession: tc.host, Decisions: []string{`Keep SQLite | user: "no servers, ever"`}}
 		CheckWords(t.TempDir(), c, tc.harness)
-		if len(c.Words) != 0 || len(c.Doubted) != 1 || !strings.Contains(c.Doubted[0], "not checked: ") || !strings.Contains(c.Doubted[0], tc.want) {
+		if len(c.Words) != 0 || len(c.Doubted) != 1 || !strings.Contains(c.Doubted[0], "not checked: ") || !strings.Contains(c.Doubted[0], tc.want) ||
+			// It may be something the user marked private: nobody could look.
+			strings.Contains(c.Doubted[0], "no servers") || !strings.Contains(c.Doubted[0], "left out") {
 			t.Errorf("%s: words %q, doubted %q", name, c.Words, c.Doubted)
 		}
 	}

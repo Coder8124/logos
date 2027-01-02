@@ -44,10 +44,14 @@ func CheckWords(vault string, c *session.Checkpoint, harness string) {
 		case !ok:
 			why = "not found in what the user typed in this conversation"
 		}
-		if why != "" && private {
-			// The transcript has "[private]" where the words were, so this may
-			// be them, copied without the tags.
-			c.Doubted = append(c.Doubted, strings.TrimSpace(fmt.Sprintf("%s (%s): the quote is left out, because part of this conversation is private", q.ID, why)))
+		if why != "" && (private || err != nil) {
+			// The transcript has "[private]" where the words were, or could not
+			// be read at all, so this may be them, copied without the tags.
+			because := "part of this conversation is private"
+			if !private {
+				because = "nothing could show whether it was marked private"
+			}
+			c.Doubted = append(c.Doubted, strings.TrimSpace(fmt.Sprintf("%s (%s): the quote is left out, because %s", q.ID, why, because)))
 			continue
 		}
 		if why != "" {
