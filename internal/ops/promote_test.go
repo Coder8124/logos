@@ -762,3 +762,51 @@ func TestARewordedReplacementTheUserAcceptedLastStillReplaces(t *testing.T) {
 		t.Errorf("%+v (%v), want the replaced decision superseded", p, err)
 	}
 }
+
+// Sessions that take up the user's wordings as their own, the second in place
+// of the first, have dropped nothing the user said.
+func TestAReplacementRewordedTwiceStillReplacesOnceSessionsRecordBothWordings(t *testing.T) {
+	const once, twice = "Sign in with JWT held for an hour", "Sign in with JWT held for ten minutes"
+	db, vault := reviewVault(t, false)
+	start := time.Now().Add(-2 * time.Hour)
+	promote := func(want int) Promotion {
+		t.Helper()
+		p, err := PromoteDecisions(db, vault, "kestrel")
+		if err != nil || p.Proposed != want {
+			t.Fatalf("%+v (%v), want %d proposed", p, err, want)
+		}
+		return p
+	}
+	for m, conv := range []string{"conv-1", "conv-1b", "conv-1c"} {
+		sittingAt(t, db, vault, start, conv, m, cookieDecision)
+	}
+	promote(1)
+	if err := memory.Accept(db, onlyPending(t, db).ID); err != nil {
+		t.Fatal(err)
+	}
+	saying(t, db, vault, "conv-2", start.Add(30*time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
+	promote(1)
+	id := onlyPending(t, db).ID
+	if err := memory.Accept(db, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{once, twice} {
+		c, err := memory.Correct(db, nil, "", id, &memory.Memory{Text: text, Source: "manual"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = c.ID
+	}
+	sittingAt(t, db, vault, start, "conv-3", 40, once)
+	saying(t, db, vault, "conv-4", start.Add(50*time.Minute), "replace "+idOf(t, db, vault, once)+": "+twice)
+	if p := promote(0); p.Superseded != 1 {
+		t.Errorf("superseded %d, want the replaced decision", p.Superseded)
+	}
+	all, err := memory.All(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].Text != twice {
+		t.Errorf("standing are %+v, want only the user's last wording", all)
+	}
+}
