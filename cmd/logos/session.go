@@ -16,6 +16,7 @@ import (
 	"github.com/Coder8124/logos/internal/auto"
 	"github.com/Coder8124/logos/internal/claims"
 	"github.com/Coder8124/logos/internal/contextpack"
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/exclude"
 	"github.com/Coder8124/logos/internal/ingest"
 	"github.com/Coder8124/logos/internal/memory"
@@ -590,7 +591,7 @@ func runResume(args []string) error {
 			if asJSON {
 				return printConversationJSON(project, *chosen, notes)
 			}
-			fmt.Print(session.RenderConversation(project, *chosen))
+			fmt.Print(entries.RenderConversation(ix.DB, ix.Vault, project, *chosen))
 			fmt.Printf("\n_Read from %s._\n", ix.Vault)
 			return nil
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/Coder8124/logos/internal/claims"
 	"github.com/Coder8124/logos/internal/contextpack"
 	"github.com/Coder8124/logos/internal/deadend"
+	"github.com/Coder8124/logos/internal/entries"
 	"github.com/Coder8124/logos/internal/ingest"
 	"github.com/Coder8124/logos/internal/memory"
 	"github.com/Coder8124/logos/internal/ops"
@@ -377,7 +378,7 @@ func (s *Session) resumeConversation(projectArg, query string) (string, error) {
 	if t := strings.TrimSpace(swept); t != "" {
 		out += t + "\n\n"
 	}
-	return out + session.RenderConversation(project, *c), nil
+	return out + entries.RenderConversation(s.DB, s.vault, project, *c), nil
 }
 
 func (s *Server) noteProgress(project, agent, text string) (string, error) {
