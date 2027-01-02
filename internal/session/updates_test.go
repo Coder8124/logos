@@ -283,3 +283,26 @@ func TestRecordingADecisionAgainAfterReplacingItNeverLeavesBothStanding(t *testi
 	stands(t, st, KindDecision, redis, StatusDisputed)
 	stands(t, st, KindDecision, memory, StatusDisputed)
 }
+
+func TestGoingBackToOneOfTwoReplacedDecisionsDoesNotSettleTheOther(t *testing.T) {
+	const files = "Keep sessions in files"
+	a := day(1, Checkpoint{Decisions: []string{redis, files}})
+	b := day(2, Checkpoint{Updates: []string{
+		"replace " + idIn(t, KindDecision, redis, a) + ": " + memory,
+		"replace " + idIn(t, KindDecision, files, a) + ": " + memory,
+	}})
+	back := day(3, Checkpoint{Decisions: []string{redis}, HostSession: b.HostSession})
+	st := StandingsOf([]Checkpoint{a, b, back}, nil)
+	stands(t, st, KindDecision, redis, StatusDisputed)
+	stands(t, st, KindDecision, memory, StatusDisputed)
+	if next := st.Successor(st.Of(RefOf(KindDecision, files))); next == nil || next.Text != memory {
+		t.Errorf("the other decision now reads as replaced by %+v, which nobody said", next)
+	}
+
+	// Going back to both leaves nobody's answer out of view.
+	back = day(3, Checkpoint{Decisions: []string{redis, files}, HostSession: b.HostSession})
+	st = StandingsOf([]Checkpoint{a, b, back}, nil)
+	for _, d := range []string{redis, files, memory} {
+		stands(t, st, KindDecision, d, StatusDisputed)
+	}
+}
