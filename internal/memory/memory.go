@@ -109,6 +109,10 @@ type Memory struct {
 	// already stored, instead of queueing it unconditionally. Set on the way
 	// in; Quarantined is the answer on the way out. See contestedMemory.
 	ReviewIfContested bool `json:"-"`
+	// Reinstate stores this memory even when the same words were stored before
+	// and replaced since. Without it they count as already known, which is right
+	// for an import: running one again must not bring back what was corrected.
+	Reinstate bool `json:"-"`
 	// Turn cites the transcript turn a queued proposal was made in, as TurnRef
 	// writes it. Contests is the memory it contradicted when it queued. Both
 	// are what the review switch decides by (see internal/ops/autoreview.go),
@@ -665,9 +669,18 @@ func insertMemory(db *sql.DB, m *Memory, vec []byte) (int64, error) {
 			m.ID = id
 			return 0, nil
 		}
-		var owner int64
-		if db.QueryRow("SELECT id FROM memories WHERE fingerprint = ?", fp).Scan(&owner) == nil && owner > 0 {
-			return owner, nil
+		var owner, replaced int64
+		if db.QueryRow("SELECT id, superseded FROM memories WHERE fingerprint = ?", fp).Scan(&owner, &replaced) == nil && owner > 0 {
+			if !m.Reinstate || replaced == 0 {
+				return owner, nil
+			}
+			// Reinforcing a replaced row reports a success recall never shows.
+			// Freed as Correct frees it; a rebuild would too, since the row is
+			// out of the vault already.
+			if _, err := db.Exec("UPDATE memories SET fingerprint = NULL WHERE id = ?", owner); err != nil {
+				return 0, err
+			}
+			continue
 		}
 		// Nobody owns the fingerprint, so what was rejected was the id: another
 		// writer took it between the MAX read and the insert. Go round again.

@@ -342,3 +342,57 @@ func AcceptedSince(db *sql.DB, since int64, project string) (byHand, auto int, e
 	}
 	return byHand, auto, rows.Err()
 }
+
+// A Replaced is what became of a memory another one replaced.
+type Replaced struct {
+	ID       int64    // the memory at the end of however many replacements
+	Accepted bool     // a person accepted one of those on the way, or the last
+	Texts    []string // what each of them said, the last one too
+	Proposed []bool   // whether each was put up for review, not written in as a correction is
+}
+
+// ReplacedTexts is every text in project that the timeline records as replaced,
+// with what it was replaced by. From the timeline and not superseded_by: a
+// replaced memory is in no file, so a rebuilt index has its log lines only, and
+// a forgotten one is in neither.
+func ReplacedTexts(db *sql.DB, project string) (map[string]Replaced, error) {
+	rows, err := db.Query(`SELECT mem_id, event, detail, ref_id FROM memory_log
+		 WHERE project = ? AND event IN (?, ?, ?, ?, ?, ?) ORDER BY ts, id`, project,
+		EvSuperseded, EvAccepted, EvAutoAccepted, EvCreated, EvQuarantined, EvForgotten)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	next, accepted, last := map[int64]int64{}, map[int64]bool{}, map[string]int64{}
+	said, proposed := map[int64]string{}, map[int64]bool{}
+	for rows.Next() {
+		var id, ref int64
+		var event, text string
+		if err := rows.Scan(&id, &event, &text, &ref); err != nil {
+			return nil, err
+		}
+		said[id] = text
+		switch event {
+		case EvAccepted:
+			accepted[id] = true
+		case EvQuarantined:
+			proposed[id] = true
+		case EvSuperseded:
+			next[id], last[text] = ref, id
+		}
+	}
+	out := map[string]Replaced{}
+	for text, id := range last {
+		r := Replaced{ID: id}
+		// Seen, because log.md is a file anyone can edit into a circle.
+		for seen := map[int64]bool{}; next[r.ID] != 0 && !seen[r.ID]; r.ID = next[r.ID] {
+			seen[r.ID] = true
+			r.Accepted = r.Accepted || accepted[r.ID]
+			r.Texts = append(r.Texts, said[next[r.ID]])
+			r.Proposed = append(r.Proposed, proposed[next[r.ID]])
+		}
+		r.Accepted = r.Accepted || accepted[r.ID]
+		out[text] = r
+	}
+	return out, rows.Err()
+}
