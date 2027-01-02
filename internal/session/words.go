@@ -30,8 +30,8 @@ type Quote struct {
 // quote, `| scope: local`, stay with the entry.
 var userWords = regexp.MustCompile(`(?is)^(.*?\S)\s*\|\s*user:\s*(["“”'‘’].*?)(\s*\|\s*[a-z_]+:.*)?$`)
 
-// opensUpdate is a line that starts as an update, whatever follows the ID.
-var opensUpdate = regexp.MustCompile(updateHead + `\b`)
+// anotherUpdate is where a further update starts in what follows a quote.
+var anotherUpdate = regexp.MustCompile(`(?i)(?:^|[.,;\n])\s*` + updateHead + `\b`)
 
 const quoteMarks = "\"“”'‘’"
 
@@ -57,16 +57,16 @@ func unquoted(s string) string {
 // could as well be a possessive or an inch sign, `the users'` or `5"`, is only
 // taken when there is no other, one that punctuation or the end follows before
 // one that a word does: agents close their quotes far more often than they
-// forget to. With none at all the closing mark is missing, and with several
-// that a word follows any could be it: everything is the quote then, which
-// leaves it unconfirmed instead of guessed at.
+// forget to. Of several that a word follows it is the first, so the agent's
+// reason is never lost to the quote. With none at all the closing mark is
+// missing, and everything is the quote.
 func splitQuote(s string) (words, rest string) {
 	first, start := utf8.DecodeRuneInString(s)
 	marks := "\"“”"
 	if !strings.ContainsRune(marks, first) {
 		marks = "'‘’"
 	}
-	closed, maybe, loose, looseMarks, depth := -1, -1, -1, 0, 0
+	closed, maybe, loose, depth := -1, -1, -1, 0
 	for i, r := range s {
 		if i == 0 || !strings.ContainsRune(marks, r) {
 			continue
@@ -84,9 +84,8 @@ func splitQuote(s string) (words, rest string) {
 		case (r == '"' && unicode.IsDigit(before)) || (marks[0] == '\'' && unicode.ToLower(before) == 's'):
 			if ends && !unicode.IsSpace(after) {
 				maybe = i
-			} else if ends {
+			} else if ends && loose < 0 {
 				loose = i
-				looseMarks++
 			}
 		default:
 			closed = i
@@ -95,7 +94,7 @@ func splitQuote(s string) (words, rest string) {
 	if closed < 0 {
 		closed = maybe
 	}
-	if closed < 0 && looseMarks == 1 {
+	if closed < 0 {
 		closed = loose
 	}
 	if closed < 0 {
@@ -118,21 +117,27 @@ func splitQuote(s string) (words, rest string) {
 // quote has to be the same entry.
 func (c *Checkpoint) LiftQuotes() []Quote {
 	var out []Quote
-	// next is where a second update on the line goes; nil for an entry.
+	// next is where further updates on the line go; nil for an entry.
 	lift := func(line *string, next *[]string, id func(string) string) {
 		var said []string
 		for m := userWords.FindStringSubmatch(*line); m != nil; m = userWords.FindStringSubmatch(*line) {
 			words, rest := splitQuote(m[2])
-			after := strings.TrimLeft(rest, ".,; \n\t")
-			if next != nil && opensUpdate.MatchString(after) {
-				*next = append(*next, after+m[3])
-				rest, m[3] = "", ""
+			if at := anotherUpdate.FindAllStringIndex(rest, -1); next != nil && at != nil {
+				for i, a := range at {
+					end := len(rest)
+					if i+1 < len(at) {
+						end = at[i+1][0]
+					}
+					*next = append(*next, strings.TrimLeft(rest[a[0]:end], ".,; \r\n\t"))
+				}
+				(*next)[len(*next)-1] += m[3]
+				rest, m[3] = strings.TrimRight(rest[:at[0][0]], ".,; \r\n\t"), ""
 			}
 			// "confirm d-4f2a91, said today" is no update: text after an ID
 			// takes a colon, and without one the whole line would do nothing.
 			if _, err := ParseUpdate(m[1]); err == nil && rest != "" {
 				if _, err := ParseUpdate(m[1] + rest); err != nil {
-					rest = ": " + after
+					rest = ": " + strings.TrimLeft(rest, ".,; \r\n\t")
 				}
 			}
 			*line = m[1] + rest + m[3]

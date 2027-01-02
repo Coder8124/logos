@@ -128,10 +128,10 @@ func TestOnlyWhatIsInsideTheMarksIsTheUsersWords(t *testing.T) {
 		// Nor is there another: a number or a plural is how the quote ended.
 		`Keep the port | user: "use port 5432" because the proxy expects it`: {"Keep the port because the proxy expects it", "use port 5432"},
 		`Keep SQLite | user: 'no more servers' because it ships`:             {"Keep SQLite because it ships", "no more servers"},
-		// Several such marks could each be the end. All of it is the quote, and
-		// so not confirmed: a wrong guess puts the agent's words in the user's mouth.
-		`Keep SQLite | user: "a 5" disk on port 5432" because it ships`:          {"Keep SQLite", `a 5" disk on port 5432" because it ships`},
-		`Keep SQLite | user: 'no more servers' because the users' laptops sleep`: {"Keep SQLite", `no more servers' because the users' laptops sleep`},
+		// Several such marks could each be the end. The first is taken: what
+		// follows it stays in the entry, where the agent's reason is not lost.
+		`Keep SQLite | user: "a 5" disk on port 5432" because it ships`:          {`Keep SQLite disk on port 5432" because it ships`, "a 5"},
+		`Keep SQLite | user: 'no more servers' because the users' laptops sleep`: {"Keep SQLite because the users' laptops sleep", "no more servers"},
 		// No closing mark: all of it is the quote, or the end of it would stay
 		// in the entry with nobody having checked it.
 		`Keep SQLite | user: "keep the budget out of this`: {"Keep SQLite", "keep the budget out of this"},
@@ -164,6 +164,9 @@ func TestASecondUpdateAfterAQuoteIsAnUpdateOfItsOwn(t *testing.T) {
 	for line, want := range map[string][]string{
 		`confirm d-4f2a91 | user: "yes, keep doing that"; close q-4f2a91: answered`:          {"confirm d-4f2a91", "close q-4f2a91: answered"},
 		`replace d-4f2a91: Use bolt | user: "swap redis for bolt"; close q-4f2a91: answered`: {"replace d-4f2a91: Use bolt", "close q-4f2a91: answered"},
+		"confirm d-4f2a91 | user: \"yes\"\r\nclose q-4f2a91: answered":                       {"confirm d-4f2a91", "close q-4f2a91: answered"},
+		`confirm d-4f2a91 | user: "yes"; close q-4f2a91: answered; close p-4f2a91: fixed`:    {"confirm d-4f2a91", "close q-4f2a91: answered", "close p-4f2a91: fixed"},
+		`confirm d-4f2a91 | user: "yes", as agreed; close q-4f2a91: answered`:                {"confirm d-4f2a91: as agreed", "close q-4f2a91: answered"},
 		"confirm d-4f2a91 | user: \"yes\"\n2. close `q-4f2a91`: answered":                    {"confirm d-4f2a91", "2. close `q-4f2a91`: answered"},
 		`confirm d-4f2a91 | user: "yes"; close q-4f2a91: answered | user: "port 80"`:         {"confirm d-4f2a91", "close q-4f2a91: answered"},
 	} {
