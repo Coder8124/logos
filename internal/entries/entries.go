@@ -145,7 +145,7 @@ func Collect(vaultDir string, opt Options) ([]Entry, []string, error) {
 				plain(add, Problem, b, session.ReviewKey(b))
 			}
 			for _, f := range c.Failed {
-				if session.IsPlaceholder(f) {
+				if !session.IsDeadEnd(f) {
 					continue
 				}
 				k := session.ReviewKey(f)

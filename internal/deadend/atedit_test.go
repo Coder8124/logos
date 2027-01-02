@@ -2,6 +2,7 @@ package deadend
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Coder8124/logos/internal/index"
@@ -56,5 +57,38 @@ func TestTwoHooksRefreshingAtOnceFileARulingOnce(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("%d rows for one checkpoint naming one file — a refresh working from an out-of-date listing added to the rows instead of replacing them", n)
+	}
+}
+
+// The rows an older build filed were read with the tags still in, and the file
+// they came from has not changed since. Its stamp has to miss anyway.
+func TestRowsFiledByAnOlderReadingAreFiledAgain(t *testing.T) {
+	vault := t.TempDir()
+	ix, err := index.Open(vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ix.Close()
+	if err := session.Init(ix.DB); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Commit(ix.DB, vault, &session.Checkpoint{
+		Project: "kestrel", Agent: "claude-code", Task: "work", Next: "carry on",
+		Failed: []string{"<item>streaming the export: internal/parse/reader.go loads the whole file</item>"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AtPath(ix.DB, vault, "kestrel", "internal/parse/reader.go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ix.DB.Exec(`UPDATE ruling_files SET raw = '<item>' || raw, stamp = substr(stamp, ?)`, len(readAs)+1); err != nil {
+		t.Fatal(err)
+	}
+	got, err := AtPath(ix.DB, vault, "kestrel", "internal/parse/reader.go")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%d rulings, %v", len(got), err)
+	}
+	if strings.Contains(got[0].Record.Route+got[0].Text, "<item>") {
+		t.Errorf("the old row is still served: %q", got[0].Text)
 	}
 }

@@ -105,7 +105,7 @@ func ConversationCheckpoints(vaultDir, hostSession string) []Checkpoint {
 			if err != nil {
 				continue
 			}
-			c := ParseCheckpoint(string(raw))
+			c := ReadCheckpoint(string(raw))
 			if c.Empty() {
 				continue
 			}

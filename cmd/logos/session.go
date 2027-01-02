@@ -267,6 +267,8 @@ func runCheckpoint(args []string) error {
 	if err := session.Init(ix.DB); err != nil {
 		return err
 	}
+	// Before the placeholders go: a leaked tag can hide one, and move one.
+	repaired := c.Repair()
 	var dropped int
 	c.Failed, dropped = session.DropPlaceholders(c.Failed)
 	// A dated checkpoint (--at) describes a moment that has passed; read before
@@ -334,7 +336,7 @@ func runCheckpoint(args []string) error {
 	if stranded != "" {
 		fmt.Println(session.SplitNotice(named, stranded))
 	}
-	for _, said := range advice.Checkpoint(*c, earlier, dropped, advice.CLI) {
+	for _, said := range advice.Checkpoint(*c, earlier, repaired, dropped, advice.CLI) {
 		fmt.Println(said)
 	}
 	said, asked := advice.Claims(*c, claimed, advice.CLI)

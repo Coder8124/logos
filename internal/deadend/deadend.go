@@ -194,7 +194,7 @@ func Collect(vaultDir string, db *sql.DB, project string) ([]Ruling, error) {
 			for _, f := range c.Failed {
 				// Checkpoints written before checkpoint dropped placeholders
 				// still carry "none this session" on disk.
-				if session.IsPlaceholder(f) {
+				if !session.IsDeadEnd(f) {
 					continue
 				}
 				retired, commit := reviews[session.ReviewKey(f)].For(c.TS, c.Git.Commit)

@@ -36,7 +36,7 @@ func (p *Pack) loadRulingCost(earlier []session.Checkpoint) {
 	}
 	keys := map[string]bool{}
 	for _, f := range c.Failed {
-		if !session.IsPlaceholder(f) {
+		if session.IsDeadEnd(f) {
 			keys[normalizeKey(f)] = true
 		}
 	}
@@ -83,7 +83,7 @@ func (p *Pack) costLine() string {
 	}
 	n := 0
 	for _, f := range p.Checkpoint.Failed {
-		if !session.IsPlaceholder(f) {
+		if session.IsDeadEnd(f) {
 			n++
 		}
 	}

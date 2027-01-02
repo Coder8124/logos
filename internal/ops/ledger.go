@@ -26,6 +26,8 @@ type Ledger struct {
 	Retired     int    // dead ends a person retired with `logos review --stale`
 	Questions   int    // open questions
 	Worktrees   int    // linked worktree scopes read alongside the project's own
+	Repaired    int    // list lines read without the tool-call tags they were saved with
+	NotRuledOut int    // ruled-out entries left out because they say nothing was
 	// Measured is whether the dead ends were measured against a repository.
 	// Without one "may no longer hold" was not asked, which is not the same
 	// answer as "none changed".
@@ -106,10 +108,20 @@ func LedgerReceipt(l Ledger) string {
 	if l.Worktrees > 0 {
 		wts = fmt.Sprintf(" (read with %d linked %s)", l.Worktrees, plural(l.Worktrees, "worktree", "worktrees"))
 	}
-	return fmt.Sprintf("ledger: %d %s in force, %d superseded, %d ruled out (%s)%s, %d open %s — %s%s",
+	cleaned := ""
+	if l.Repaired > 0 {
+		cleaned += fmt.Sprintf("; cleaned %d %s saved with tool-call tags", l.Repaired, plural(l.Repaired, "line", "lines"))
+	}
+	if l.NotRuledOut > 0 {
+		cleaned += fmt.Sprintf("; skipped %d ruled-out %s saying nothing was ruled out", l.NotRuledOut, plural(l.NotRuledOut, "entry", "entries"))
+	}
+	if cleaned != "" {
+		cleaned += " (checkpoint files not changed)"
+	}
+	return fmt.Sprintf("ledger: %d %s in force, %d superseded, %d ruled out (%s)%s, %d open %s — %s%s%s",
 		l.InForce, plural(l.InForce, "decision", "decisions"), l.Superseded,
 		l.RuledOut, measured, retired,
-		l.Questions, plural(l.Questions, "question", "questions"), l.Path, wts)
+		l.Questions, plural(l.Questions, "question", "questions"), l.Path, wts, cleaned)
 }
 
 // ruling is one dead end across every checkpoint that recorded it.
@@ -158,6 +170,14 @@ func renderLedger(scope string, scopes []scoped, a *gitstate.Anchors) (string, L
 		})
 	}
 	l := Ledger{Checkpoints: len(hist), Measured: a != nil}
+	for _, c := range hist {
+		l.Repaired += c.Repaired
+		for _, f := range c.Failed {
+			if !session.IsDeadEnd(f) {
+				l.NotRuledOut++
+			}
+		}
+	}
 	var wts []string
 	for _, sc := range scopes {
 		if sc.name != scope {
@@ -345,7 +365,7 @@ func rulingsIn(hist []session.Checkpoint, reviewsOf map[string]map[string]sessio
 	measured := map[string]bool{}
 	for _, c := range hist { // newest first
 		for _, f := range c.Failed {
-			if session.IsPlaceholder(f) {
+			if !session.IsDeadEnd(f) {
 				continue
 			}
 			k := session.ReviewKey(f)

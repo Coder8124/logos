@@ -136,7 +136,7 @@ func (p *Pack) reviveRelevant(ix *index.Index, embed *provider.Provider, embedMo
 		}
 		for _, f := range old.Failed {
 			k := normalizeKey(f)
-			if rendered[k] || considered[k] || session.IsPlaceholder(f) {
+			if rendered[k] || considered[k] || !session.IsDeadEnd(f) {
 				continue
 			}
 			if retired, _ := reviews[session.ReviewKey(f)].For(old.TS, old.Git.Commit); retired {
