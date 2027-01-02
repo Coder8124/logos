@@ -622,13 +622,21 @@ func (st Standings) hold(s *Standing, c Checkpoint, who string, asked bool) {
 }
 
 // answersForAnother is whether now stands in the place of, or is disputed by,
-// an entry that is not one s was replaced through.
+// an entry other than s, those s was replaced through, and those replaced
+// through s: going back to s answers for them too.
 func (st Standings) answersForAnother(now, s *Standing) bool {
-	through := map[*Standing]bool{now: true}
-	for e := s; e != nil && !through[e]; e = st.ByID(e.Other) {
-		through[e] = true
-	}
+	through := st.chain(s, now)
 	return slices.ContainsFunc(st.order, func(e *Standing) bool {
-		return !through[e] && (e.Other == now.ID || st.Successor(e) == now)
+		return !through[e] && !st.chain(e, now)[s] && (e.Other == now.ID || st.Successor(e) == now)
 	})
+}
+
+// chain is s and every entry its replacements lead to, as far as end: what end
+// is itself disputed with is another matter.
+func (st Standings) chain(s, end *Standing) map[*Standing]bool {
+	out := map[*Standing]bool{end: true}
+	for e := s; e != nil && !out[e]; e = st.ByID(e.Other) {
+		out[e] = true
+	}
+	return out
 }
