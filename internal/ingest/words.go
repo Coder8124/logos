@@ -36,7 +36,7 @@ func CheckWords(vault string, c *session.Checkpoint, harness string) {
 		why := ""
 		switch {
 		case q.ID == "":
-			why = "the update it ends names no entry"
+			why = "the line it ends has no ID to keep the words with"
 		case len(q.Text) < minWords || asksNothing(q.Text):
 			why = "too short to show what the user meant"
 		case err != nil:

@@ -19,7 +19,7 @@ import (
 
 // Quote is words an agent says the user said, and the entry they belong to.
 type Quote struct {
-	ID   string // "" when the line names no entry
+	ID   string // "" when the line has no entry ID
 	Text string
 }
 
@@ -111,6 +111,11 @@ func (c *Checkpoint) LiftQuotes() []Quote {
 		for i := range *c.list(k) {
 			lift(&(*c.list(k))[i], func(s string) string { return entryID(RefOf(k, s)) })
 		}
+	}
+	// A verified line has no ID, so nothing can be kept beside it. Its quote
+	// still comes off, or it would sit there as if somebody had checked it.
+	for i := range c.Verified {
+		lift(&c.Verified[i], func(string) string { return "" })
 	}
 	for i := range c.Updates {
 		lift(&c.Updates[i], func(s string) string {

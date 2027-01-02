@@ -139,3 +139,15 @@ func TestAQuoteThatMayBePrivateIsNotWrittenDown(t *testing.T) {
 		}
 	}
 }
+
+func TestAQuoteOnAVerifiedLineIsCheckedAndNeverLeftAsIfItWere(t *testing.T) {
+	conversation(t, nil, user("no servers, ever"))
+	c := &session.Checkpoint{HostSession: "abc", Verified: []string{`The binary starts offline | user: "ship it on Friday"`, "go test ./... passes"}}
+	CheckWords(t.TempDir(), c, "claude-code")
+	if c.Verified[0] != "The binary starts offline" || c.Verified[1] != "go test ./... passes" {
+		t.Errorf("left %q", c.Verified)
+	}
+	if len(c.Words) != 0 || len(c.Doubted) != 1 || !strings.Contains(c.Doubted[0], "no ID") {
+		t.Errorf("words %q, doubted %q", c.Words, c.Doubted)
+	}
+}
