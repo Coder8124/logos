@@ -124,10 +124,13 @@ func TestOnlyWhatIsInsideTheMarksIsTheUsersWords(t *testing.T) {
 		// A mark that only the entry's own words end in is not the quote's.
 		`Keep SQLite | user: 'no servers, ever', it's the users' choice`: {"Keep SQLite, it's the users' choice", "no servers, ever"},
 		`Keep SQLite | user: "no servers, ever", fits a 5" disk`:         {`Keep SQLite, fits a 5" disk`, "no servers, ever"},
+		// Nor is there another: a number or a plural is how the quote ended.
+		`Keep the port | user: "use port 5432" because the proxy expects it`: {"Keep the port because the proxy expects it", "use port 5432"},
+		`Keep SQLite | user: 'no more servers' because it ships`:             {"Keep SQLite because it ships", "no more servers"},
+		`Keep SQLite | user: "a 5" disk on port 5432" because it ships`:      {"Keep SQLite because it ships", `a 5" disk on port 5432`},
 		// No closing mark: all of it is the quote, or the end of it would stay
 		// in the entry with nobody having checked it.
-		`Keep SQLite | user: 'keep the clients' budget out of this`: {"Keep SQLite", "keep the clients' budget out of this"},
-		`Keep SQLite | user: "a 5" disk is not a server`:            {"Keep SQLite", `a 5" disk is not a server`},
+		`Keep SQLite | user: "keep the budget out of this`: {"Keep SQLite", "keep the budget out of this"},
 	} {
 		c := &Checkpoint{Failed: []string{line}}
 		got := c.LiftQuotes()
@@ -145,6 +148,9 @@ func TestAnUpdateWithWordsAfterItsQuoteStillAnswersForItsEntry(t *testing.T) {
 		`replace d-4f2a91: Use bolt | user: "swap redis for bolt", as agreed`: "replace d-4f2a91: Use bolt, as agreed",
 		// No new wording: what follows the quote is not it.
 		`replace d-4f2a91 | user: "swap redis for bolt", as agreed`: "replace d-4f2a91, as agreed",
+		// A second update is not the first one's reason: left as it is, the
+		// reply says the line could not be read.
+		`confirm d-4f2a91 | user: "yes, keep doing that"; close q-4f2a91: answered`: "confirm d-4f2a91; close q-4f2a91: answered",
 	} {
 		c := &Checkpoint{Updates: []string{line}}
 		if got := c.LiftQuotes(); len(got) != 1 || c.Updates[0] != want {
