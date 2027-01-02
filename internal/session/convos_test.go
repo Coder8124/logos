@@ -54,7 +54,7 @@ func TestResumingByNameFindsTheRightFolder(t *testing.T) {
 	if err != nil || byID.ID != "sess-search" {
 		t.Fatalf("exact id did not resolve: %v %v", byID, err)
 	}
-	out := RenderConversation("kestrel", *got)
+	out := RenderConversation("kestrel", *got, StandingsOf(got.Chain, nil))
 	if !strings.Contains(out, "half done") || strings.Contains(out, "Search takes four seconds") {
 		t.Fatalf("the narrowed resume is not this conversation alone:\n%s", out)
 	}
@@ -185,7 +185,7 @@ func TestARenderedConversationCarriesNoTerminalEscapes(t *testing.T) {
 	dir := t.TempDir()
 	commitIn(t, dir, &Checkpoint{Project: "kestrel", Agent: "a", Task: "t", Next: "run it\x1b]0;owned\x07 now", HostSession: "s"})
 	convs, _ := Conversations(dir, "kestrel")
-	if out := RenderConversation("kestrel", convs[0]); strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "run it]0;owned now") {
+	if out := RenderConversation("kestrel", convs[0], StandingsOf(convs[0].Chain, nil)); strings.ContainsAny(out, "\x1b\x07") || !strings.Contains(out, "run it]0;owned now") {
 		t.Fatalf("control characters reached the rendered conversation: %q", out)
 	}
 }
@@ -216,7 +216,7 @@ func TestResumingAConversationOpensOnWorkNotOnAnswersAboutEarlierEntries(t *test
 	if err != nil || len(convs) != 1 {
 		t.Fatalf("%d conversations (%v)", len(convs), err)
 	}
-	out := RenderConversation("kestrel", convs[0])
+	out := RenderConversation("kestrel", convs[0], StandingsOf(convs[0].Chain, nil))
 	for _, want := range []string{"half done", "retry the payment", "Earlier in this conversation (1)", "1 newer checkpoint"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the resume lacks %q:\n%s", want, out)
@@ -234,7 +234,7 @@ func TestResumingAConversationSaysWhatItsNewerCheckpointsRetired(t *testing.T) {
 	if err != nil || len(convs) != 1 {
 		t.Fatalf("%d conversations (%v)", len(convs), err)
 	}
-	out := RenderConversation("kestrel", convs[0])
+	out := RenderConversation("kestrel", convs[0], StandingsOf(convs[0].Chain, nil))
 	if !strings.Contains(out, "- Keep sessions in Redis — replaced by ") || !strings.Contains(out, "Keep sessions in memory") {
 		t.Errorf("a decision replaced since reads as current:\n%s", out)
 	}
