@@ -264,15 +264,23 @@ func RenderConversation(projectName string, c Conversation) string {
 			fmt.Fprintf(&b, "**%s:** %s\n\n", label, v)
 		}
 	}
-	list := func(label string, items []string) {
+	// A later checkpoint that only answers for earlier entries is not the one
+	// shown, and a decision it replaced would read here as the current one.
+	st := StandingsOf(c.Chain, nil)
+	list := func(label string, kind EntryKind, items []string) {
 		if len(items) == 0 {
 			return
 		}
 		fmt.Fprintf(&b, "**%s:**\n", label)
 		for _, it := range items {
-			if it = untrusted.Inline(it); it != "" {
-				fmt.Fprintf(&b, "- %s\n", it)
+			line := untrusted.Inline(it)
+			if line == "" {
+				continue
 			}
+			if n := untrusted.Inline(st.Note(st.Of(RefOf(kind, it)))); n != "" {
+				line += " — " + n
+			}
+			fmt.Fprintf(&b, "- %s\n", line)
 		}
 		b.WriteString("\n")
 	}
@@ -281,10 +289,10 @@ func RenderConversation(projectName string, c Conversation) string {
 		field("Why", why)
 	}
 	field("State", l.State)
-	list("Verified", l.Verified)
-	list("Ruled out", l.Failed)
-	list("Decided", l.Decisions)
-	list("Blockers", l.Blockers)
+	list("Verified", "", l.Verified)
+	list("Ruled out", KindDeadEnd, l.Failed)
+	list("Decided", KindDecision, l.Decisions)
+	list("Blockers", KindProblem, l.Blockers)
 	field("Next", l.Next)
 	if len(earlier) > 0 {
 		fmt.Fprintf(&b, "## Earlier in this conversation (%d)\n\n", len(earlier))
