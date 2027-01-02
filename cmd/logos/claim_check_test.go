@@ -101,3 +101,21 @@ func TestWithNoActivityLogNoClaimIsMarked(t *testing.T) {
 		t.Errorf("marked with no log to go on: %+v", c)
 	}
 }
+
+// The mark is found by the line's own words, so it has to be made after a
+// quote comes off the line, or resume reads the line as verified.
+func TestAVerifiedLineWithAQuoteIsStillMarkedUnverified(t *testing.T) {
+	standIn(t, "shop")
+	hookEvent(t, "PostToolUse", `{"session_id":"s-other","tool_name":"Bash","tool_input":{"command":"go test ./auth"}}`)
+	hookEvent(t, "PostToolUse", `{"session_id":"s-claim","tool_name":"Bash","tool_input":{"command":"go build ./..."}}`)
+	checkpointOut(t, "--task", "fix token expiry", "--next", "ship it",
+		"--verified", `go test ./auth passes | user: "it works now"`)
+	resumed := captureStdout(t, func() {
+		if err := runResume([]string{"shop"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(resumed, "go test ./auth passes — _unverified") {
+		t.Errorf("resume does not mark the line:\n%s", resumed)
+	}
+}
