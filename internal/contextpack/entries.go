@@ -34,12 +34,13 @@ var (
 	asks = regexp.MustCompile(`(?i)^(what|what's|why|how|who|which|did|does|(when|where|(when|where)\s+exactly|where\s+else|where\s+(in|on|inside|within|under)(\s+\w+){1,3})('s|’s|\s+(did|do|does|is|are|am|was|were|will|would|should|shall|can|could|may|might|has|have|had)))\b`)
 	// condition is that phrase opening a condition after all: "Where on mobile
 	// the page is blank, show the logo". A comma before "and why" only adds to a
-	// question, so the word after it is caught to be looked at.
-	condition = regexp.MustCompile(`(?i)^where\s+(in|on|inside|within|under)\b[^,]*,\s*(\w*)`)
-	addsTo    = regexp.MustCompile(`(?i)^(and|or|but|if|what|why|how|who|which|when|where)$`)
+	// question, unless another comma shows the condition was still going.
+	condition = regexp.MustCompile(`(?i)^where\s+(in|on|inside|within|under)\b[^,]*,\s*(.*)`)
+	addsTo    = regexp.MustCompile(`(?i)^(and|or|but|if|what|why|how|who|which|when|where)\b[^,]*$`)
 	howTo     = regexp.MustCompile(`(?i)^how\s+to\b`)
-	// position is a question whose answer is the checkpoint itself.
-	position = regexp.MustCompile(`(?i)\b(where\s+(exactly\s+)?((are|were|was|is)\s+(we|i|you|it|things|the\s+(last|previous))|(did|do|does)\s+(we|i|you|it|things)\s+(stop|leave|get|end|finish|pause|stand))|(left|leave)\s+off|stopped|working\s+on|next\s+steps?|what'?s\s+next|do\s+next|status|progress|pick\s+(it\s+|this\s+)?up|catch\s+(me\s+)?up|(last|previous)\s+(session|agent|checkpoint))\b`)
+	// position is a question whose answer is the checkpoint itself. "Where do we
+	// start" is one only when it ends there: "start the server" is the code's.
+	position = regexp.MustCompile(`(?i)\b(where\s+(exactly\s+)?((are|were|was|is)\s+(we|i|you|it|things|the\s+(last|previous))|(did|do|does)\s+(we|i|you|it|things)\s+((last|just|actually)\s+)?(stop|leave|get|end|finish|pause|stand))|(left|leave)\s+off|stopped|working\s+on|next\s+steps?|what'?s\s+next|do\s+next|status|progress|pick\s+(it\s+|this\s+)?up|catch\s+(me\s+)?up|(last|previous)\s+(session|agent|checkpoint))\b|\bwhere\s+(did|do|does)\s+(we|i|you)\s+(start|begin|resume|continue|go)(\s+from(\s+here)?)?\W*$`)
 	// carryOn is the wording of a plain resume, whose remainder is the project.
 	carryOn = regexp.MustCompile(`(?i)^(resume|continue|carry\s+on|pick\s+up)(\s+(the|this|my))?(\s+(work|working|project))?(\s+(on|with|in))?(\s+(the|this))?\s*`)
 )
