@@ -266,9 +266,10 @@ type rewording struct {
 // again, and what it had replaced stayed in recall.
 //
 // A memory replaced because a session replaced the decision is not one, and
-// reads the same in the timeline. What tells them apart is the ledger: when a
-// session has since named something in the place of the newer one, the old
-// wording is an answer put back.
+// reads the same in the timeline. What tells them apart is the ledger: when
+// sessions have since replaced or closed the newer one, the old wording is an
+// answer put back. Asked of every text on the way and not of the memory there
+// now, which may have been forgotten.
 func rewordedDecisions(db *sql.DB, project string, st session.Standings) (map[string]rewording, error) {
 	replaced, err := memory.ReplacedTexts(db, project)
 	if err != nil || len(replaced) == 0 {
@@ -284,9 +285,12 @@ func rewordedDecisions(db *sql.DB, project string, st session.Standings) (map[st
 	}
 	out := map[string]rewording{}
 	for text, by := range replaced {
-		m := byID[by.ID]
-		if st.Successor(st.Of(session.RefOf(session.KindDecision, m.Text))) == nil {
-			out[session.DecisionKey(text)] = rewording{m, by.Accepted}
+		dropped := slices.ContainsFunc(by.Texts, func(t string) bool {
+			s := st.Of(session.RefOf(session.KindDecision, t))
+			return s.Retired() || st.Successor(s) != nil
+		})
+		if !dropped {
+			out[session.DecisionKey(text)] = rewording{byID[by.ID], by.Accepted}
 		}
 	}
 	return out, nil
