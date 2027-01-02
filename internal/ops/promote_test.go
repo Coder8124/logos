@@ -678,17 +678,17 @@ func TestARewordedReplacementNobodyAcceptedLeavesTheAcceptedDecision(t *testing.
 }
 
 // An answer put back is not its old replacement reworded, whatever became of
-// that replacement since: closed, or its memory forgotten.
+// that replacement since: closed, its memory forgotten, or itself replaced.
 func TestADecisionPutBackIsProposedWhenWhatReplacedItIsGone(t *testing.T) {
 	const other = "Session state is kept in the browser, because the server has no disk"
-	for _, closed := range []bool{true, false} {
+	for _, since := range []string{"closed", "forgotten", "replaced"} {
 		db, vault := reviewVault(t, true)
 		start := time.Now().Add(-2 * time.Hour)
 		promote := func(want int, when string) {
 			t.Helper()
 			p, err := PromoteDecisions(db, vault, "kestrel")
 			if err != nil || p.Proposed != want {
-				t.Fatalf("closed %v, %s: %+v (%v), want %d proposed", closed, when, p, err, want)
+				t.Fatalf("%s, %s: %+v (%v), want %d proposed", since, when, p, err, want)
 			}
 			if _, err := AutoReview(db, vault, time.Now()); err != nil {
 				t.Fatal(err)
@@ -705,9 +705,14 @@ func TestADecisionPutBackIsProposedWhenWhatReplacedItIsGone(t *testing.T) {
 		saying(t, db, vault, "conv-3", start.Add(30*time.Minute), "replace "+idOf(t, db, vault, cookieDecision)+": "+jwtReversal)
 		promote(1, "replaced")
 		promote(0, "replacement carried out")
-		if closed {
+		switch since {
+		case "closed":
 			saying(t, db, vault, "conv-4", start.Add(40*time.Minute), "close "+idOf(t, db, vault, jwtReversal)+": dropped")
-		} else {
+		case "replaced":
+			saying(t, db, vault, "conv-4", start.Add(40*time.Minute), "replace "+idOf(t, db, vault, jwtReversal)+": Sign in with passkeys, because tokens leaked")
+			promote(1, "replaced again")
+			promote(0, "the second replacement carried out")
+		case "forgotten":
 			mems, err := memory.AllInProject(db, "kestrel")
 			if err != nil {
 				t.Fatal(err)

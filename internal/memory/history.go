@@ -348,6 +348,7 @@ type Replaced struct {
 	ID       int64    // the memory at the end of however many replacements
 	Accepted bool     // a person accepted one of those on the way, or the last
 	Texts    []string // what each of them said, the last one too
+	Proposed []bool   // whether each was put up for review, not written in as a correction is
 }
 
 // ReplacedTexts is every text in project that the timeline records as replaced,
@@ -363,7 +364,7 @@ func ReplacedTexts(db *sql.DB, project string) (map[string]Replaced, error) {
 	}
 	defer rows.Close()
 	next, accepted, last := map[int64]int64{}, map[int64]bool{}, map[string]int64{}
-	said := map[int64]string{}
+	said, proposed := map[int64]string{}, map[int64]bool{}
 	for rows.Next() {
 		var id, ref int64
 		var event, text string
@@ -374,6 +375,8 @@ func ReplacedTexts(db *sql.DB, project string) (map[string]Replaced, error) {
 		switch event {
 		case EvAccepted:
 			accepted[id] = true
+		case EvQuarantined:
+			proposed[id] = true
 		case EvSuperseded:
 			next[id], last[text] = ref, id
 		}
@@ -386,6 +389,7 @@ func ReplacedTexts(db *sql.DB, project string) (map[string]Replaced, error) {
 			seen[r.ID] = true
 			r.Accepted = r.Accepted || accepted[r.ID]
 			r.Texts = append(r.Texts, said[next[r.ID]])
+			r.Proposed = append(r.Proposed, proposed[next[r.ID]])
 		}
 		r.Accepted = r.Accepted || accepted[r.ID]
 		out[text] = r
