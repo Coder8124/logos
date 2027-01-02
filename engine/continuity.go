@@ -1,6 +1,9 @@
 package engine
 
-import "github.com/Coder8124/logos/internal/session"
+import (
+	"github.com/Coder8124/logos/internal/ingest"
+	"github.com/Coder8124/logos/internal/session"
+)
 
 // Note records one line of progress. Cheap and meant to be called often — after
 // a decision, a dead end, a surprising discovery. Notes stay uncommitted until
@@ -28,6 +31,8 @@ func (b *Logos) Checkpoint(c Checkpoint) (string, error) {
 	if c.Agent == "" {
 		c.Agent = b.agent
 	}
+	// An embedder cannot vouch for the user's words any more than an agent can.
+	ingest.CheckWords(b.ix.Vault, &c, c.Agent)
 	if err := session.Commit(b.ix.DB, b.ix.Vault, &c); err != nil {
 		return "", err
 	}

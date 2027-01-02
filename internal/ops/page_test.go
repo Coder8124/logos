@@ -309,3 +309,26 @@ func TestAWorktreesPageLeavesOutWhatItOnlyConfirmed(t *testing.T) {
 		t.Errorf("the page shows an entry the history below has no line for:\n%s", text)
 	}
 }
+
+func TestThePageShowsTheUsersWordsBesideTheirEntryAndNeverADoubtedQuote(t *testing.T) {
+	db, vault := reviewVault(t, false)
+	ledgerCheckpoints(t, db, vault, time.Now().Add(-time.Hour),
+		session.Checkpoint{Decisions: []string{"Keep SQLite, because it ships"}, Questions: []string{"Which port?"}})
+	id := entryID(t, vault, session.KindDecision, "Keep SQLite, because it ships")
+	ask := entryID(t, vault, session.KindQuestion, "Which port?")
+	ledgerCheckpoints(t, db, vault, time.Now().Add(-time.Minute), session.Checkpoint{
+		Verified: []string{"built"},
+		Words:    []string{id + ": no servers, ever"},
+		Doubted:  []string{ask + " (not found): use port ninety"}})
+	l, err := WriteLedger(vault, "kestrel", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := shortPage(t, readLedger(t, vault, l))
+	if !strings.Contains(page, `the user: "no servers, ever"`) {
+		t.Errorf("their words are not on the page:\n%s", page)
+	}
+	if strings.Contains(page, "port ninety") {
+		t.Errorf("an unconfirmed quote is on the page:\n%s", page)
+	}
+}

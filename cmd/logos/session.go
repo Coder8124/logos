@@ -284,15 +284,6 @@ func runCheckpoint(args []string) error {
 	if dated {
 		earlier = slices.DeleteFunc(earlier, func(p session.Checkpoint) bool { return p.TS > c.TS })
 	}
-	// Before the commit, so the mark is in the file and not only on stdout.
-	// Not for a dated checkpoint: the activity log is what this machine ran
-	// lately, which says nothing about whether a claim from then was run then.
-	var claimed claims.Report
-	var claimErr error
-	if !dated {
-		claimed, claimErr = claims.Check(ix.Vault, c.Project, c.Verified)
-		c.Unseen = claimed.Unseen
-	}
 	// Before the commit: once this checkpoint is in the new folder, nothing
 	// finds the old one any more. Split covers a folder an auto record already
 	// took over, which nobody has been told about yet. The name is kept as
@@ -315,6 +306,17 @@ func runCheckpoint(args []string) error {
 			c.HostSession = activity.HostSessionFor(ix.Vault, c.Project, c.Agent)
 		}
 		turnsNote = ingest.StampTurns(ix.Vault, c, c.Agent)
+	}
+	ingest.CheckWords(ix.Vault, c, c.Agent)
+	// Before the commit, so the mark is in the file and not only on stdout,
+	// and after CheckWords, which takes quotes off the lines the mark repeats.
+	// Not for a dated checkpoint: the activity log is what this machine ran
+	// lately, which says nothing about whether a claim from then was run then.
+	var claimed claims.Report
+	var claimErr error
+	if !dated {
+		claimed, claimErr = claims.Check(ix.Vault, c.Project, c.Verified)
+		c.Unseen = claimed.Unseen
 	}
 	if err := session.Commit(ix.DB, ix.Vault, c); err != nil {
 		return err

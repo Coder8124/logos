@@ -71,6 +71,11 @@ answered, fixed or no longer true. The save reply may name entries this work
 looks related to. Answer only for the ones you know about; leaving the rest
 alone is fine.
 
+When an entry comes from something the user said, end it with their exact words:
+`Keep SQLite, because it ships in the binary | user: "no servers, ever"`. Copy
+them, do not tidy them: logos looks for them in the conversation, and a quote it
+cannot find is marked as not confirmed.
+
 If the user is switching tools — "finish this in Cursor" — use **`handoff`**
 with `to` set, so the record names who it was left for.
 

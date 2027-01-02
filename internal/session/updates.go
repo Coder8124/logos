@@ -75,8 +75,10 @@ type Update struct {
 	Text string
 }
 
-// updateLine allows a list marker in front: agents number their updates.
-var updateLine = regexp.MustCompile("^(?i)(?:(?:\\d{1,3}[.)]|[-*+•])\\s+)?(confirm|replace|close|suggest keep|suggest close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
+// updateHead allows a list marker in front: agents number their updates.
+const updateHead = "(?:(?:\\d{1,3}[.)]|[-*+•])\\s+)?(confirm|replace|close|suggest keep|suggest close)\\s+[`\\[(]*([dxqp]-[0-9a-f]{6})"
+
+var updateLine = regexp.MustCompile("^(?i)" + updateHead + "[`\\])]*\\s*(?:[:—–-]+\\s*(.*))?$")
 
 // ParseUpdate reads one updates line. The error is for the agent that wrote
 // it, and names the form that would have worked.
@@ -164,6 +166,7 @@ type Standing struct {
 	ID     string
 	Ref    EntryRef
 	Text   string // as last recorded
+	Said   string // the user's own words behind it, "" when none were kept
 	Status Status
 	// Agent, At and Reason say who closed, replaced or disputed it, when and
 	// why. Other is the entry that replaced it, or that it is disputed with.
@@ -459,6 +462,33 @@ func StandingsOf(cps []Checkpoint, accepted map[string]bool, answers ...Answer) 
 		}
 		for _, line := range c.Updates {
 			st.outcomes[c.Slug] = append(st.outcomes[c.Slug], st.apply(line, c, who))
+		}
+		verbs := map[string]string{}
+		for _, line := range c.Updates {
+			if u, err := ParseUpdate(line); err == nil {
+				verbs[u.ID] = u.Verb
+			}
+		}
+		for _, line := range c.Words {
+			q, ok := parseWords(line)
+			if !ok {
+				continue
+			}
+			s := st.ByID(q.ID)
+			if s == nil {
+				continue
+			}
+			switch verbs[q.ID] {
+			case "", verbReplace: // the entry's own quote
+				s.Said = q.Text
+			case verbConfirm:
+				// "yes, keep that" must not push out the rule it agrees with.
+				if s.Said == "" {
+					s.Said = q.Text
+				}
+			}
+			// Said while closing an entry, or asking to, it is a reason
+			// against the entry, which the page would show as one for it.
 		}
 	}
 	for _, a := range answers {

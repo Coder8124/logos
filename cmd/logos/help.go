@@ -83,6 +83,8 @@ THE HANDOFF
                                       --ran, --question, --update and --file to add more than one
                                       --update "confirm <id>", "replace <id>: <new wording>" or
                                       "close <id>: <reason>" says what became of an earlier entry
+                                      end an entry with | user: "<their exact words>" when the
+                                      user said so; logos checks it against the conversation
     logos resume [project]            pick up where the last agent left off
                                       the project defaults to the directory you are in;
                                       at a terminal, asks which conversation first, and

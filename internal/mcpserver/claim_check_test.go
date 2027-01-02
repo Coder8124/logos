@@ -56,3 +56,41 @@ func TestTheCheckpointToolMarksAnUnseenVerifiedCommandAndQuotesItMasked(t *testi
 		t.Errorf("the mark %q does not match the masked line %q", c.Unseen, c.Verified)
 	}
 }
+
+// The mark is found by the line's own words, so it has to be made after a
+// quote comes off the line, or the line reads as verified.
+func TestAVerifiedLineWithAQuoteKeepsItsUnverifiedMark(t *testing.T) {
+	t.Setenv("LOGOS_TRUST_MCP", "1")
+	t.Setenv("LOGOS_PROJECT", "kestrel")
+	db := testDB(t)
+	if err := session.Init(db); err != nil {
+		t.Fatal(err)
+	}
+	vault := t.TempDir()
+	if err := activity.SetRecording(vault, true); err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{Server: &Server{DB: db, vault: vault}}
+	proj := s.resolveScope("")
+	for _, e := range []activity.Event{
+		{Kind: activity.KindTool, Project: proj, Session: "s0", Tool: "Bash", Summary: "Bash: go test ./..."},
+		{Kind: activity.KindTool, Project: proj, Session: "s1", Tool: "Bash", Summary: "Bash: go build ./..."},
+	} {
+		if err := activity.Append(vault, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.checkpoint(map[string]any{
+		"agent": "claude", "task": "fix the upload", "next": "ship it",
+		"verified": []any{`go test ./upload passes | user: "it works now"`},
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	c, err := session.Latest(vault, proj)
+	if err != nil || c == nil {
+		t.Fatalf("no checkpoint: %v", err)
+	}
+	if len(c.Unseen) != 1 || len(c.Verified) != 1 || c.Unseen[0] != c.Verified[0] || c.Verified[0] != "go test ./upload passes" {
+		t.Errorf("the mark %q does not match the line %q", c.Unseen, c.Verified)
+	}
+}

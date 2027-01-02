@@ -74,7 +74,13 @@ type Checkpoint struct {
 	// Updates is what this session says about entries earlier ones recorded:
 	// `confirm d-4f2a91`, `replace d-4f2a91: ...`, `close q-81c0de: ...`. See
 	// ParseUpdate.
-	Updates   []string `json:"updates,omitempty"`
+	Updates []string `json:"updates,omitempty"`
+	// Words is what the user said behind an entry, `d-4f2a91: <their words>`,
+	// each found in what they typed; Doubted is quotes that were not, with the
+	// reason, so no reader takes one for the user's. See ingest.CheckWords,
+	// the only writer of either.
+	Words     []string `json:"words,omitempty"`
+	Doubted   []string `json:"doubted_words,omitempty"`
 	Commands  []string `json:"commands,omitempty"`
 	Questions []string `json:"questions,omitempty"`
 	Files     []string `json:"files,omitempty"`
@@ -339,7 +345,8 @@ func Commit(db *sql.DB, vaultDir string, c *Checkpoint) error {
 	// the checkpoint is the file this product exists to keep and sync (#209).
 	// Masked here, after the notes are folded and before anything is written,
 	// so no path to the file skips it.
-	c.Redactions = c.maskSecrets()
+	// Added to what CheckWords masked in the quotes it took off the entries.
+	c.Redactions = append(c.Redactions, c.maskSecrets()...)
 	c.carryReplacements()
 	if c.Empty() {
 		return fmt.Errorf("nothing to checkpoint — record some progress first")
@@ -450,6 +457,12 @@ func (c *Checkpoint) maskSecrets() []secret.Redaction {
 	}
 	all("Blockers", c.Blockers)
 	all("Updates", c.Updates)
+	// Masked and counted already, by CheckWords.
+	for _, list := range [][]string{c.Words, c.Doubted} {
+		for i := range list {
+			list[i], _ = secret.Mask("", list[i])
+		}
+	}
 	all("Commands", c.Commands)
 	all("Questions", c.Questions)
 	all("Files", c.Files)

@@ -20,6 +20,7 @@ import (
 const (
 	pageWords = 850
 	pageLine  = 160
+	pageSaid  = 120
 )
 
 // page is what the short page showed and what it had no room for.
@@ -228,6 +229,9 @@ func pageEntry(st session.Standings, s *session.Standing, slug, note string) str
 		}
 	}
 	line := fmt.Sprintf("- %s (%s)", quote(text.Ellipsize(words, pageLine)), tag)
+	if s.Said != "" {
+		line += ` — the user: "` + quote(text.Ellipsize(s.Said, pageSaid)) + `"`
+	}
 	for _, n := range []string{st.Note(s), note} {
 		if n != "" {
 			line += " ⚠ " + quote(text.Ellipsize(n, pageLine))

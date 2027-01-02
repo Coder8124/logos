@@ -521,9 +521,6 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 	c.Failed, dropped = session.DropPlaceholders(c.Failed)
 	// Read before the commit, so the history is what came before this checkpoint.
 	earlier, _ := session.History(s.vault, c.Project, session.IntentDepth)
-	// Before the commit, so the mark is in the file and not only in this reply.
-	claimed, claimErr := claims.Check(s.vault, c.Project, c.Verified)
-	c.Unseen = claimed.Unseen
 	// Before the commit: once this checkpoint is in the new folder, nothing
 	// finds the old one any more. Split covers a folder an auto record already
 	// took over, which nobody has been told about yet. The name is kept as
@@ -536,6 +533,11 @@ func (s *Session) checkpoint(args map[string]any, handoffTo string) (string, err
 	// to the turns it came from. The harness is the client that is checkpointing:
 	// its transcript is the one the host session id names.
 	turnsNote := ingest.StampTurns(s.vault, c, s.clientAgent)
+	ingest.CheckWords(s.vault, c, s.clientAgent)
+	// Before the commit, so the mark is in the file and not only in this reply,
+	// and after CheckWords, which takes quotes off the lines the mark repeats.
+	claimed, claimErr := claims.Check(s.vault, c.Project, c.Verified)
+	c.Unseen = claimed.Unseen
 	if err := session.Commit(s.DB, s.vault, c); err != nil {
 		return "", err
 	}
