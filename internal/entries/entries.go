@@ -269,6 +269,18 @@ func Standings(db *sql.DB, vaultDir, project string) (session.Standings, error) 
 	return session.ReadStandings(vaultDir, base, accepted)
 }
 
+// RenderConversation is session.RenderConversation with every entry marked as
+// the whole project has it: what the user accepted, and what another
+// conversation replaced, are not in this one's checkpoints.
+func RenderConversation(db *sql.DB, vaultDir, project string, c session.Conversation) string {
+	st, err := Standings(db, vaultDir, project)
+	if err != nil {
+		return session.RenderConversation(project, c, session.StandingsOf(c.Chain, nil)) +
+			fmt.Sprintf("\n_Could not work out which entries the rest of the project replaced or closed (%s), so only this conversation's own updates are marked._\n", untrusted.Inline(err.Error()))
+	}
+	return session.RenderConversation(project, c, st)
+}
+
 func plain(add func(Kind, string, Entry), kind Kind, raw, key string) {
 	if session.IsPlaceholder(raw) {
 		return

@@ -145,11 +145,28 @@ func TestOnlyAPlainQuestionCountsAsOne(t *testing.T) {
 		"When in doubt, show an error if sessions are empty": false,
 		"When Redis sessions are empty, show an error":       false,
 		"Where sessions use Redis, replace it with Postgres": false,
+		"Where on mobile the page is blank, show the logo":   false,
+		"where in the code is the token checked, and why?":   true,
 		"": false,
 		strings.Repeat("rewrite the parser ", 12) + "is it ok?": false,
 	} {
 		if got := isQuestion(task); got != want {
 			t.Errorf("isQuestion(%q) = %v, want %v", task, got, want)
+		}
+	}
+}
+
+// The checkpoint is the answer to these, and a search for their words would
+// put old entries in its place.
+func TestAskingWhereWorkStoppedIsAnsweredByTheCheckpoint(t *testing.T) {
+	for task, want := range map[string]bool{
+		"where are we with the login fix":         true,
+		"where exactly are we with the login fix": true,
+		"where exactly did we stop?":              true,
+		"where exactly is the vault path set":     false,
+	} {
+		if got := asksPosition(task); got != want {
+			t.Errorf("asksPosition(%q) = %v, want %v", task, got, want)
 		}
 	}
 }
