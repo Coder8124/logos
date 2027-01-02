@@ -274,6 +274,9 @@ func listText(k, v string) []string {
 	})
 
 	var out []string
+	// Paths and commands are not sentences: one in lower case, or opening with a
+	// dot, is the next item and not the rest of the last.
+	prose := k != "files" && k != "commands"
 	marked, indent := false, 0 // the list has bullets, and how far in the last item's line was
 	for _, raw := range strings.Split(v, "\n") {
 		line := strings.TrimSpace(raw)
@@ -284,7 +287,7 @@ func listText(k, v string) []string {
 		in := len(raw) - len(strings.TrimLeft(raw, " \t"))
 		// A line opening with a tag is never a continuation: it may be a host's
 		// markup for the next list, which session.Repair has to see on its own.
-		if marked && !starts && !strings.HasPrefix(line, "<") && (in > indent || wrapped(out[len(out)-1], line)) {
+		if marked && !starts && !strings.HasPrefix(line, "<") && (in > indent || (prose && wrapped(out[len(out)-1], line))) {
 			out[len(out)-1] += " " + line
 			continue
 		}

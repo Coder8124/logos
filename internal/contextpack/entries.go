@@ -31,10 +31,13 @@ var (
 	// "When sessions are empty, show an error" is work, and read as a question
 	// it lost its stopping place. Only a phrase saying where to look may come
 	// between them, as in "where in the code is the token checked".
-	asks  = regexp.MustCompile(`(?i)^(what|what's|why|how|who|which|did|does|(when|where|(when|where)\s+exactly|where\s+else|where\s+(in|on|inside|within|under)(\s+\w+){1,3})('s|’s|\s+(did|do|does|is|are|am|was|were|will|would|should|shall|can|could|may|might|has|have|had)))\b`)
-	howTo = regexp.MustCompile(`(?i)^how\s+to\b`)
+	asks = regexp.MustCompile(`(?i)^(what|what's|why|how|who|which|did|does|(when|where|(when|where)\s+exactly|where\s+else|where\s+(in|on|inside|within|under)(\s+\w+){1,3})('s|’s|\s+(did|do|does|is|are|am|was|were|will|would|should|shall|can|could|may|might|has|have|had)))\b`)
+	// condition is that phrase opening a condition after all: "Where on mobile
+	// the page is blank, show the logo".
+	condition = regexp.MustCompile(`(?i)^where\s+(in|on|inside|within|under)\b.*,`)
+	howTo     = regexp.MustCompile(`(?i)^how\s+to\b`)
 	// position is a question whose answer is the checkpoint itself.
-	position = regexp.MustCompile(`(?i)\b(where\s+(did|do|does|are|were|was|is)\s+(we|i|you|it|things|the\s+(last|previous))|(left|leave)\s+off|stopped|working\s+on|next\s+steps?|what'?s\s+next|do\s+next|status|progress|pick\s+(it\s+|this\s+)?up|catch\s+(me\s+)?up|(last|previous)\s+(session|agent|checkpoint))\b`)
+	position = regexp.MustCompile(`(?i)\b(where\s+(exactly\s+)?(did|do|does|are|were|was|is)\s+(we|i|you|it|things|the\s+(last|previous))|(left|leave)\s+off|stopped|working\s+on|next\s+steps?|what'?s\s+next|do\s+next|status|progress|pick\s+(it\s+|this\s+)?up|catch\s+(me\s+)?up|(last|previous)\s+(session|agent|checkpoint))\b`)
 	// carryOn is the wording of a plain resume, whose remainder is the project.
 	carryOn = regexp.MustCompile(`(?i)^(resume|continue|carry\s+on|pick\s+up)(\s+(the|this|my))?(\s+(work|working|project))?(\s+(on|with|in))?(\s+(the|this))?\s*`)
 )
@@ -46,7 +49,7 @@ func isQuestion(task string) bool {
 	if t == "" || len(strings.Fields(t)) > questionWords || asksFor.MatchString(t) || howTo.MatchString(t) {
 		return false
 	}
-	return strings.HasSuffix(t, "?") || asks.MatchString(t)
+	return strings.HasSuffix(t, "?") || (asks.MatchString(t) && !condition.MatchString(t))
 }
 
 // asksPosition is a question the checkpoint answers. A search on its wording
