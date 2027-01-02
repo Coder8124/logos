@@ -270,7 +270,8 @@ type rewording struct {
 // sessions have since replaced or closed the newer one, the old wording is an
 // answer put back. Asked of every text on the way and not of the memory there
 // now, which may have been forgotten. One replaced by a later text on the way
-// is a session taking up the same rewording, and nothing was put back.
+// is a session taking up the same rewording, and nothing was put back, unless
+// that text was itself proposed: then it is the sessions' own replacement.
 func rewordedDecisions(db *sql.DB, project string, st session.Standings) (map[string]rewording, error) {
 	replaced, err := memory.ReplacedTexts(db, project)
 	if err != nil || len(replaced) == 0 {
@@ -294,9 +295,11 @@ func rewordedDecisions(db *sql.DB, project string, st session.Standings) (map[st
 				dropped = dropped || s.Retired()
 				continue
 			}
-			dropped = dropped || !slices.ContainsFunc(by.Texts[i+1:], func(t string) bool {
-				return session.DecisionKey(t) == next.Ref.Key
-			})
+			takenUp := false
+			for j := i + 1; j < len(by.Texts); j++ {
+				takenUp = takenUp || !by.Proposed[j] && session.DecisionKey(by.Texts[j]) == next.Ref.Key
+			}
+			dropped = dropped || !takenUp
 		}
 		if !dropped {
 			out[session.DecisionKey(text)] = rewording{byID[by.ID], by.Accepted}

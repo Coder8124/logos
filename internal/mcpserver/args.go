@@ -249,6 +249,8 @@ var (
 	nextRecord = regexp.MustCompile(`;\s*route:`)
 	// nextUpdate is where a second update starts on the same line as the first.
 	nextUpdate = regexp.MustCompile(`(?i);\s*(?:\d{1,3}[.)]\s+)?(?:confirm|replace|close|suggest keep|suggest close)\s+[dxqp]-[0-9a-f]{6}\b`)
+	// shellReadsOn is a command that goes on with the next line.
+	shellReadsOn = regexp.MustCompile(`(\\|&&|\|)$`)
 	// unfinished is a line that stopped in the middle of a sentence.
 	unfinished = regexp.MustCompile(`(?i)([,:(–—]|\s-|\b(and|or|but|because|so|if|the|a|an|to|of|for|in|on|at|with|by|from|as|than|that|not|is|are|was|were|be|has|have|will|would|should|must|into|onto|via|per|through|between|against|about|without|when|where|while|whether|which|whose|until|unless|its|their|our|your))$`)
 )
@@ -275,8 +277,15 @@ func listText(k, v string) []string {
 
 	var out []string
 	// Paths and commands are not sentences: one in lower case, or opening with a
-	// dot, is the next item and not the rest of the last.
-	prose := k != "files" && k != "commands"
+	// dot, is the next item and not the rest of the last, unless the shell would
+	// have read on.
+	goesOn := wrapped
+	switch k {
+	case "files":
+		goesOn = func(_, _ string) bool { return false }
+	case "commands":
+		goesOn = func(before, _ string) bool { return shellReadsOn.MatchString(before) }
+	}
 	marked, indent := false, 0 // the list has bullets, and how far in the last item's line was
 	for _, raw := range strings.Split(v, "\n") {
 		line := strings.TrimSpace(raw)
@@ -287,7 +296,10 @@ func listText(k, v string) []string {
 		in := len(raw) - len(strings.TrimLeft(raw, " \t"))
 		// A line opening with a tag is never a continuation: it may be a host's
 		// markup for the next list, which session.Repair has to see on its own.
-		if marked && !starts && !strings.HasPrefix(line, "<") && (in > indent || (prose && wrapped(out[len(out)-1], line))) {
+		if marked && !starts && !strings.HasPrefix(line, "<") && (in > indent || goesOn(out[len(out)-1], line)) {
+			if k == "commands" {
+				out[len(out)-1] = strings.TrimRight(out[len(out)-1], "\\ ")
+			}
 			out[len(out)-1] += " " + line
 			continue
 		}
