@@ -306,3 +306,18 @@ func TestGoingBackToOneOfTwoReplacedDecisionsDoesNotSettleTheOther(t *testing.T)
 		stands(t, st, KindDecision, d, StatusDisputed)
 	}
 }
+
+// What the decision itself had replaced is not another entry its replacement
+// answers for.
+func TestGoingBackToADecisionThatReplacedAnOlderOneIsNotADispute(t *testing.T) {
+	a := day(1, Checkpoint{Decisions: []string{redis}})
+	b := day(2, Checkpoint{Updates: []string{"replace " + idIn(t, KindDecision, redis, a) + ": " + memory}})
+	c := day(3, Checkpoint{Updates: []string{"replace " + idIn(t, KindDecision, memory, a, b) + ": " + disk}})
+	back := day(4, Checkpoint{Decisions: []string{memory}, HostSession: c.HostSession})
+	st := StandingsOf([]Checkpoint{a, b, c, back}, nil)
+	stands(t, st, KindDecision, disk, StatusReplaced)
+	now := stands(t, st, KindDecision, memory, StatusConfirmed)
+	if next := st.Successor(st.Of(RefOf(KindDecision, redis))); next != now {
+		t.Errorf("the oldest decision reads as replaced by %+v", next)
+	}
+}
