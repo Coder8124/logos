@@ -215,7 +215,7 @@ func TestTheLedgerNeverDeletesOrRewritesACheckpoint(t *testing.T) {
 	}
 }
 
-func TestAReversedDecisionIsStruckThroughAndLinkedToItsReplacement(t *testing.T) {
+func TestADecisionWordedLikeALaterOneStaysInForceWithANoteLinkingIt(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	ledgerCheckpoints(t, db, vault, time.Now().Add(-time.Hour),
 		session.Checkpoint{Decisions: []string{cookieDecision, "Deploys go through staging first"}},
@@ -234,33 +234,43 @@ func TestAReversedDecisionIsStruckThroughAndLinkedToItsReplacement(t *testing.T)
 		t.Fatal(err)
 	}
 	text := readLedger(t, vault, l)
-	var struck string
-	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "~~"+cookieDecision+"~~") {
-			struck = line
+	note := maybeReplaced(text, cookieDecision)
+	if !strings.Contains(note, jwtDecision) || !strings.Contains(note, "]("+reversedIn+")") {
+		t.Errorf("the decision does not name and link the later one like it (%s):\n%s", reversedIn, text)
+	}
+	if strings.Contains(text, "~~") {
+		t.Errorf("likeness alone struck a decision:\n%s", text)
+	}
+	for _, d := range []string{jwtDecision, "Deploys go through staging first"} {
+		if n := maybeReplaced(text, d); n != "" {
+			t.Errorf("%q is marked too: %s", d, n)
 		}
 	}
-	if struck == "" {
-		t.Fatalf("the reversed decision is not struck through:\n%s", text)
+	if l.InForce != 3 || l.Superseded != 0 || l.MayBeOld != 1 {
+		t.Errorf("counted %+v, want 3 in force, 1 of them marked, and none superseded", l)
 	}
-	if !strings.Contains(struck, "superseded by "+jwtDecision) || !strings.Contains(struck, "]("+reversedIn+")") {
-		t.Errorf("the struck decision does not name and link its replacement (%s):\n%s", reversedIn, struck)
-	}
-	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, jwtDecision) && line != struck && strings.Contains(line, "~~") {
-			t.Errorf("the replacement is struck through too: %s", line)
-		}
-		if strings.Contains(line, "staging first") && strings.Contains(line, "~~") {
-			t.Errorf("an unrelated decision recorded alongside was struck: %s", line)
-		}
-	}
-	if l.InForce != 2 || l.Superseded != 1 {
-		t.Errorf("counted %d in force and %d superseded, want 2 and 1", l.InForce, l.Superseded)
-	}
-	if say := LedgerReceipt(l); !strings.Contains(say, "ledger: 2 decisions in force, 1 superseded") ||
+	if say := LedgerReceipt(l); !strings.Contains(say, "ledger: 3 decisions in force, 0 superseded (1 in force may have been replaced)") ||
 		!strings.Contains(say, "sessions/kestrel/ledger.md") {
 		t.Errorf("the receipt does not announce what was written: %q", say)
 	}
+}
+
+// history is the ledger below the short page.
+func history(text string) string {
+	_, h, _ := strings.Cut(text, "\n# Full history\n")
+	return h
+}
+
+// maybeReplaced is the note under a decision in the history that a later one
+// may have replaced it, "" when it has none.
+func maybeReplaced(text, decision string) string {
+	lines := strings.Split(history(text), "\n")
+	for i, line := range lines[:len(lines)-1] {
+		if strings.HasPrefix(line, "- "+decision) && strings.HasPrefix(lines[i+1], "  - ⚠ may have been replaced by ") {
+			return lines[i+1]
+		}
+	}
+	return ""
 }
 
 var ledgerLink = regexp.MustCompile(`\]\(([^)]+\.md)\)`)
@@ -281,7 +291,7 @@ func TestEveryLedgerLineCitesTheCheckpointItCameFrom(t *testing.T) {
 	dir := filepath.Dir(filepath.Join(vault, filepath.FromSlash(l.Path)))
 
 	var entries int
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range strings.Split(history(text), "\n") {
 		if !strings.HasPrefix(line, "- ") {
 			continue
 		}
@@ -331,8 +341,8 @@ func TestLedgerTextFromACheckpointIsRenderedNotObeyed(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := readLedger(t, vault, l)
-	if n := strings.Count(text, "\n## "); n != 3 {
-		t.Errorf("the ledger has %d sections, want its own 3:\n%s", n, text)
+	if n := strings.Count(text, "\n## "); n != 5 {
+		t.Errorf("the ledger has %d sections, want its own 5:\n%s", n, text)
 	}
 	if strings.Count(text, "\n---\n") != 1 || !strings.HasPrefix(text, "---\n") {
 		t.Errorf("checkpoint text reshaped the frontmatter:\n%s", text)
@@ -431,20 +441,10 @@ func TestAProjectWithNoCheckpointsGetsNoLedger(t *testing.T) {
 	}
 }
 
-// struckLine is the ledger line striking text through, "" when none does.
-func struckLine(text, decision string) string {
-	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "~~"+decision+"~~") {
-			return line
-		}
-	}
-	return ""
-}
-
 // PromoteDecisions reads the newest DecisionWindow checkpoints. Over the
 // whole history two decisions once recorded together are neighbours; inside
 // the window they never were, and the later one replaced the first. The
-// ledger has to give promote's verdict, or it strikes what memory holds.
+// ledger has to read them as promote does, or it doubts what memory holds.
 func TestTheLedgerJudgesAReversalOverTheSameCheckpointsPromoteReads(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	cps := []session.Checkpoint{{Decisions: []string{cookieDecision, jwtDecision}}}
@@ -478,14 +478,14 @@ func TestTheLedgerJudgesAReversalOverTheSameCheckpointsPromoteReads(t *testing.T
 		t.Fatal(err)
 	}
 	text := readLedger(t, vault, l)
-	if line := struckLine(text, cookieDecision); !strings.Contains(line, "superseded by "+jwtDecision) {
-		t.Errorf("the decision promote supersedes inside its window stands in the ledger:\n%s", text)
+	if !strings.Contains(maybeReplaced(text, cookieDecision), jwtDecision) {
+		t.Errorf("the decision promote supersedes inside its window is not marked in the ledger:\n%s", text)
 	}
 }
 
 // A, reversed by B, and then A again: the wording said last stands. Neither
 // began after the other last ended, so both used to read as in force.
-func TestADecisionReinstatedAfterItsReversalStandsAndTheReversalIsStruck(t *testing.T) {
+func TestADecisionReinstatedAfterItsReversalStandsAndTheReversalIsMarked(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	ledgerCheckpoints(t, db, vault, time.Now().Add(-time.Hour),
 		session.Checkpoint{HostSession: "conv-1", Decisions: []string{cookieDecision}},
@@ -498,14 +498,14 @@ func TestADecisionReinstatedAfterItsReversalStandsAndTheReversalIsStruck(t *test
 		t.Fatal(err)
 	}
 	text := readLedger(t, vault, l)
-	if line := struckLine(text, jwtDecision); !strings.Contains(line, "superseded by "+cookieDecision) {
-		t.Errorf("the reversal is not struck by the reinstated decision:\n%s", text)
+	if !strings.Contains(maybeReplaced(text, jwtDecision), cookieDecision) {
+		t.Errorf("the reversal is not marked by the reinstated decision:\n%s", text)
 	}
-	if struckLine(text, cookieDecision) != "" {
-		t.Errorf("the reinstated decision is struck:\n%s", text)
+	if maybeReplaced(text, cookieDecision) != "" {
+		t.Errorf("the reinstated decision is marked:\n%s", text)
 	}
-	if l.InForce != 1 || l.Superseded != 1 {
-		t.Errorf("counted %d in force and %d superseded, want 1 and 1", l.InForce, l.Superseded)
+	if l.InForce != 2 || l.MayBeOld != 1 {
+		t.Errorf("counted %d in force and %d marked, want 2 and 1", l.InForce, l.MayBeOld)
 	}
 }
 
@@ -606,8 +606,8 @@ func TestTheLedgerReadsTheCheckpointsOfTheProjectsLinkedWorktrees(t *testing.T) 
 
 // The ledger reads interleaved conversations as promotion does: one that kept
 // recording its own decision while another recorded a different one never
-// reversed it, so both stand and neither is struck.
-func TestTheLedgerStrikesNeitherDecisionOfTwoInterleavedConversations(t *testing.T) {
+// reversed it, so both stand and neither is marked.
+func TestTheLedgerMarksNeitherDecisionOfTwoInterleavedConversations(t *testing.T) {
 	db, vault := reviewVault(t, false)
 	ledgerCheckpoints(t, db, vault, time.Now().Add(-time.Hour),
 		session.Checkpoint{HostSession: "conv-1", Decisions: []string{cookieDecision}},
@@ -621,8 +621,8 @@ func TestTheLedgerStrikesNeitherDecisionOfTwoInterleavedConversations(t *testing
 		t.Fatal(err)
 	}
 	text := readLedger(t, vault, l)
-	if l.InForce != 2 || l.Superseded != 0 {
-		t.Errorf("counted %d in force and %d superseded, want 2 and 0:\n%s", l.InForce, l.Superseded, text)
+	if l.InForce != 2 || l.MayBeOld != 0 {
+		t.Errorf("counted %d in force and %d marked, want 2 and 0:\n%s", l.InForce, l.MayBeOld, text)
 	}
 }
 

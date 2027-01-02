@@ -19,13 +19,18 @@ import (
 type Ledger struct {
 	Path        string // vault-relative, slash-separated
 	Checkpoints int    // how many it was derived from
-	InForce     int    // decisions no later one reversed
-	Superseded  int    // decisions a later one reversed, struck through
+	InForce     int    // decisions no later session replaced or closed
+	Superseded  int    // decisions one did, struck through
+	MayBeOld    int    // of those in force, the ones worded like a later one
 	RuledOut    int    // dead ends still standing
 	MayNotHold  int    // of those, the ones whose named files changed since
 	Retired     int    // dead ends a person retired with `logos review --stale`
 	Settled     int    // dead ends and questions a later session replaced or closed
 	Questions   int    // open questions
+	Problems    int    // problems nobody closed
+	OnPage      int    // entries on the short page
+	PageWords   int    // and the words they take
+	LeftOff     int    // entries the page had no room for
 	Worktrees   int    // linked worktree scopes read alongside the project's own
 	Repaired    int    // list lines read without the tool-call tags they were saved with
 	NotRuledOut int    // ruled-out entries left out because they say nothing was
@@ -42,7 +47,7 @@ type Ledger struct {
 // Checkpoints are short-term memory: resume reads a handful, and a decision
 // or a dead end nobody restated falls out of every pack within a few dozen
 // sessions however true it still is. The ledger ages by field instead of by
-// position — a decision stays until a later one reverses it, a dead end stays
+// position — a decision stays until a session replaces or closes it, a dead end stays
 // until the files it names change, and then it is flagged rather than dropped,
 // because a change to the file is evidence the cause moved, not proof.
 //
@@ -129,10 +134,17 @@ func LedgerReceipt(l Ledger) string {
 	if cleaned != "" {
 		cleaned += " (checkpoint files not changed)"
 	}
-	return fmt.Sprintf("ledger: %d %s in force, %d superseded, %d ruled out (%s)%s, %d open %s — %s%s%s",
-		l.InForce, plural(l.InForce, "decision", "decisions"), l.Superseded,
+	maybe := ""
+	if l.MayBeOld > 0 {
+		maybe = fmt.Sprintf(" (%d in force may have been replaced)", l.MayBeOld)
+	}
+	return fmt.Sprintf("ledger: %d %s in force, %d superseded%s, %d ruled out (%s)%s, %d open %s, %d %s — %s%s%s\n"+
+		"short page at the top: %d %s in %d words, %d left off",
+		l.InForce, plural(l.InForce, "decision", "decisions"), l.Superseded, maybe,
 		l.RuledOut, measured, retired,
-		l.Questions, plural(l.Questions, "question", "questions"), l.Path, wts, cleaned)
+		l.Questions, plural(l.Questions, "question", "questions"),
+		l.Problems, plural(l.Problems, "problem", "problems"), l.Path, wts, cleaned,
+		l.OnPage, plural(l.OnPage, "entry", "entries"), l.PageWords, l.LeftOff)
 }
 
 // ruling is one dead end across every checkpoint that recorded it.
@@ -143,7 +155,7 @@ type ruling struct {
 	drift   *gitstate.Drift
 }
 
-// asked is one open question across every checkpoint that asked it.
+// asked is one open question or problem across every checkpoint that listed it.
 type asked struct {
 	text  string
 	slugs []string
@@ -214,14 +226,18 @@ func renderLedger(scope string, scopes []scoped, st session.Standings, a *gitsta
 		"this file is rebuilt from them whole, and deleting it loses nothing. Each entry quotes the checkpoints it cites._\n\n",
 		scope, len(hist), plural(len(hist), "checkpoint", "checkpoints"), from, span)
 	b.WriteString(untrusted.Boundary + "\n\n")
+	head := b.String()
+	b.Reset()
+	// What the short page has to know that the standings do not say.
+	gone, notes := map[session.EntryRef]bool{}, map[session.EntryRef]string{}
 
 	// Decisions: grouped and matched exactly as PromoteDecisions groups and
 	// supersedes them, over the same newest DecisionWindow checkpoints it
 	// reads. The whole history gives a decision different first and last
 	// times, and so a different verdict: a replacement once said long before
-	// the window reads as a neighbour here and a reversal there, and the ledger
-	// struck what memory still held. Only a decision promote cannot see, one
-	// with no checkpoint in the window, is judged on the whole history.
+	// the window reads as a neighbour here and a reversal there. Only a
+	// decision promote cannot see, one with no checkpoint in the window, is
+	// judged on the whole history.
 	//
 	// Per folder, as promotion runs per folder: a worktree's decisions are
 	// judged among its own checkpoints, so the ledger agrees with what each
@@ -230,29 +246,32 @@ func renderLedger(scope string, scopes []scoped, st session.Standings, a *gitsta
 	var standing, struck []string
 	listed := map[string]bool{}
 	for _, sc := range scopes {
-		s, x := decisionLines(sc.hist, st, cite, listed)
+		s, x := decisionLines(sc.hist, st, cite, listed, notes)
 		standing, struck = append(standing, s...), append(struck, x...)
 	}
-	l.InForce, l.Superseded = len(standing), len(struck)
+	l.InForce, l.Superseded, l.MayBeOld = len(standing), len(struck), len(notes)
 	b.WriteString("## Decisions in force\n\n")
-	b.WriteString("_Each as last worded. Struck through: a later checkpoint took the same question up differently " +
-		"after the struck answer was last recorded — not one carried beside it in a parallel conversation — or replaced or closed it by its ID._\n\n")
+	b.WriteString("_Each as last worded. Struck through: a later checkpoint replaced or closed it by its ID. " +
+		"Marked ⚠: a later decision is worded like it and may have replaced it, which only a session or you can say._\n\n")
 	section(&b, append(standing, struck...))
 
 	rulings, ruleOrder := rulingsIn(hist, reviewsOf, a)
 	var live, retired, settled []string
 	for _, k := range ruleOrder {
 		r := rulings[k]
+		ref := session.RefOf(session.KindDeadEnd, r.text)
 		if r.retired {
+			gone[ref] = true
 			retired = append(retired, fmt.Sprintf("- ~~%s~~ — retired with `logos review --stale` — %s\n", deadEnd(r.text), cite(r.slugs)))
 			continue
 		}
-		if s := st.Of(session.RefOf(session.KindDeadEnd, r.text)); s.Retired() {
+		if s := st.Of(ref); s.Retired() {
 			settled = append(settled, fmt.Sprintf("- ~~%s~~ — %s — %s\n", deadEnd(r.text), quote(st.Note(s)), cite(r.slugs)))
 			continue
 		}
-		line := fmt.Sprintf("- %s — %s\n", deadEnd(r.text), cite(r.slugs)) + disputeLine(st, session.KindDeadEnd, r.text)
+		line := fmt.Sprintf("- %s — %s%s\n", deadEnd(r.text), cite(r.slugs), idTag(st, ref)) + disputeLine(st, session.KindDeadEnd, r.text)
 		if r.drift != nil {
+			notes[ref] = "files it names changed since, so it may no longer hold"
 			line += "  - ⚠ " + quote(r.drift.Note()) + "\n"
 			l.MayNotHold++
 		}
@@ -267,23 +286,49 @@ func renderLedger(scope string, scopes []scoped, st session.Standings, a *gitsta
 	}
 	section(&b, append(append(live, retired...), settled...))
 
-	questions, qOrder := questionsIn(hist)
-	var open, answered []string
-	for _, k := range qOrder {
-		q := questions[k]
-		if s := st.Of(session.RefOf(session.KindQuestion, q.text)); s.Retired() {
-			answered = append(answered, fmt.Sprintf("- ~~%s~~ — %s — %s\n", quote(q.text), quote(st.Note(s)), cite(q.slugs)))
-			continue
-		}
-		open = append(open, fmt.Sprintf("- %s — %s\n", quote(q.text), cite(q.slugs))+disputeLine(st, session.KindQuestion, q.text))
-	}
+	open, answered := askedLines(hist, session.KindQuestion, st, cite)
 	l.Questions = len(open)
 	l.Settled += len(answered)
 	b.WriteString("## Open questions\n\n")
 	b.WriteString("_As asked. A later checkpoint that settled one without saying so leaves it listed._\n\n")
 	section(&b, append(open, answered...))
 
-	return strings.TrimRight(b.String(), "\n") + "\n", l
+	problems, fixed := askedLines(hist, session.KindProblem, st, cite)
+	l.Problems = len(problems)
+	l.Settled += len(fixed)
+	b.WriteString("## Problems\n\n")
+	b.WriteString("_As reported. A later checkpoint that fixed one without saying so leaves it listed._\n\n")
+	section(&b, append(problems, fixed...))
+
+	short, pg := renderPage(scope, hist, st, gone, notes)
+	l.OnPage, l.PageWords, l.LeftOff = pg.shown, pg.words, pg.left
+	whole := head + "## Short page\n\n" + short + "# Full history\n\n" + b.String()
+	return strings.TrimRight(whole, "\n") + "\n", l
+}
+
+// idTag is the ID an entry has on the short page and in a checkpoint's
+// updates, after the citation of its line in the history.
+func idTag(st session.Standings, ref session.EntryRef) string {
+	if s := st.Of(ref); s != nil {
+		return " · " + s.ID
+	}
+	return ""
+}
+
+// askedLines is the open questions, or the problems, as ledger lines: those
+// still open and those a later session replaced or closed.
+func askedLines(hist []session.Checkpoint, kind session.EntryKind, st session.Standings, cite func([]string) string) (open, settled []string) {
+	all, order := askedIn(hist, kind)
+	for _, k := range order {
+		q := all[k]
+		ref := session.RefOf(kind, q.text)
+		if s := st.Of(ref); s.Retired() {
+			settled = append(settled, fmt.Sprintf("- ~~%s~~ — %s — %s\n", quote(q.text), quote(st.Note(s)), cite(q.slugs)))
+			continue
+		}
+		open = append(open, fmt.Sprintf("- %s — %s%s\n", quote(q.text), cite(q.slugs), idTag(st, ref))+disputeLine(st, kind, q.text))
+	}
+	return open, settled
 }
 
 // disputeLine is the line under an entry two sessions disagree about.
@@ -296,33 +341,43 @@ func disputeLine(st session.Standings, kind session.EntryKind, text string) stri
 
 // decisionLines is one folder's decisions as ledger lines, standing and
 // struck, skipping and then marking those already listed.
-func decisionLines(hist []session.Checkpoint, st session.Standings, cite func([]string) string, listed map[string]bool) (standing, struck []string) {
+//
+// Only a session's own update strikes one. Wording alone used to, and of
+// twelve such strikes checked by hand in this repository's history seven were
+// wrong: two decisions about the same thing are worded alike whether or not
+// one replaced the other. So likeness is a note, on the line and in notes.
+func decisionLines(hist []session.Checkpoint, st session.Standings, cite func([]string) string, listed map[string]bool, notes map[session.EntryRef]string) (standing, struck []string) {
 	_, order, byKey := heldIn(hist, st)
 	winOrder, winKey, older := inWindow(hist, order, byKey)
-	winBy, oldBy := supersessions(winOrder, winKey), supersessions(older, byKey)
+	winBy, oldBy := supersessions(winOrder, winKey, st), supersessions(older, byKey, st)
 	for _, k := range order {
 		if listed[k] {
 			continue
 		}
 		listed[k] = true
 		h, by := byKey[k], winBy[k]
-		if s := st.Of(session.RefOf(session.KindDecision, h.text)); s.Retired() {
+		ref := session.RefOf(session.KindDecision, h.text)
+		if s := st.Of(ref); s.Retired() {
 			struck = append(struck, fmt.Sprintf("- ~~%s~~ — %s — recorded in %s\n", quote(h.text), quote(st.Note(s)), cite(h.slugs)))
 			continue
 		}
 		if winKey[k] == nil {
 			by = oldBy[k]
 		}
-		if by == nil {
-			standing = append(standing, fmt.Sprintf("- %s — %s\n", quote(h.text), cite(h.slugs))+disputeLine(st, session.KindDecision, h.text))
-			continue
+		line := fmt.Sprintf("- %s — %s%s\n", quote(h.text), cite(h.slugs), idTag(st, ref)) + disputeLine(st, session.KindDecision, h.text)
+		if by != nil {
+			// The later one is cited where it took the question up again, as
+			// judged where it was judged — in the window or on the whole history.
+			r := byKey[by.key]
+			took := by.slugs[takenUp(byKeyFor(winKey, k, byKey), by)]
+			line += fmt.Sprintf("  - ⚠ may have been replaced by %s (%s)\n", quote(r.text), cite([]string{took}))
+			notes[ref] = "may have been replaced by "
+			if s := st.Of(session.RefOf(session.KindDecision, r.text)); s != nil {
+				notes[ref] += s.ID + ": "
+			}
+			notes[ref] += r.text
 		}
-		// The replacement is cited where it took the question up again, as
-		// judged where it was judged — in the window or on the whole history.
-		r := byKey[by.key]
-		took := by.slugs[takenUp(byKeyFor(winKey, k, byKey), by)]
-		struck = append(struck, fmt.Sprintf("- ~~%s~~ — superseded by %s (%s) — recorded in %s\n",
-			quote(h.text), quote(r.text), cite([]string{took}), cite(h.slugs)))
+		standing = append(standing, line)
 	}
 	return standing, struck
 }
@@ -434,11 +489,15 @@ func rulingsIn(hist []session.Checkpoint, reviewsOf map[string]map[string]sessio
 	return out, order
 }
 
-func questionsIn(hist []session.Checkpoint) (map[string]*asked, []string) {
+func askedIn(hist []session.Checkpoint, kind session.EntryKind) (map[string]*asked, []string) {
 	out := map[string]*asked{}
 	var order []string
 	for _, c := range hist {
-		for _, q := range c.Questions {
+		list := c.Questions
+		if kind == session.KindProblem {
+			list = c.Blockers
+		}
+		for _, q := range list {
 			if session.IsPlaceholder(q) {
 				continue
 			}
