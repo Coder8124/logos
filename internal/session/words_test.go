@@ -99,3 +99,13 @@ func TestOnlyWordsForAnEntryAreShownAsItsBacking(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryQuoteInAnEntryComesOffIt(t *testing.T) {
+	c := &Checkpoint{Decisions: []string{`Keep SQLite | user: "no servers, ever" | scope: local | user: "it has to ship as one file"`}}
+	got := c.LiftQuotes()
+	id := entryID(RefOf(KindDecision, "Keep SQLite | scope: local"))
+	want := []Quote{{id, "no servers, ever"}, {id, "it has to ship as one file"}}
+	if !reflect.DeepEqual(got, want) || c.Decisions[0] != "Keep SQLite | scope: local" {
+		t.Errorf("got %q, left %q", got, c.Decisions[0])
+	}
+}

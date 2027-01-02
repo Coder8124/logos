@@ -50,15 +50,17 @@ func unquoted(s string) string {
 func (c *Checkpoint) LiftQuotes() []Quote {
 	var out []Quote
 	lift := func(line *string, id func(string) string) {
-		m := userWords.FindStringSubmatch(*line)
-		if m == nil {
-			return
+		var said []string
+		for m := userWords.FindStringSubmatch(*line); m != nil; m = userWords.FindStringSubmatch(*line) {
+			*line = m[1] + m[3]
+			said = append(said, unquoted(m[2]))
 		}
-		*line = m[1] + m[3]
 		// As Commit will write it: masking a token changes the words, and so
-		// the ID.
+		// the ID. After the last quote is off, for the same reason.
 		masked, _ := secret.Mask("", *line)
-		out = append(out, Quote{ID: id(untrusted.Inline(masked)), Text: unquoted(m[2])})
+		for _, s := range said {
+			out = append(out, Quote{ID: id(untrusted.Inline(masked)), Text: s})
+		}
 	}
 	for _, k := range []EntryKind{KindDecision, KindDeadEnd, KindQuestion, KindProblem} {
 		for i := range *c.list(k) {
