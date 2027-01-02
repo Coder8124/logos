@@ -148,6 +148,8 @@ func TestOnlyAPlainQuestionCountsAsOne(t *testing.T) {
 		"Where on mobile the page is blank, show the logo":   false,
 		"where in the code is the token checked, and why?":   true,
 		"where in the code is the token checked, and why":    true,
+		// What follows the comma is the rest of the condition, not of a question.
+		"Where on mobile the page is blank, and the user is offline, show the logo": false,
 		"": false,
 		strings.Repeat("rewrite the parser ", 12) + "is it ok?": false,
 	} {
@@ -166,6 +168,10 @@ func TestAskingWhereWorkStoppedIsAnsweredByTheCheckpoint(t *testing.T) {
 		"where exactly did we stop?":              true,
 		"where did the last agent stop?":          true,
 		"where did we get to":                     true,
+		"where did we last stop?":                 true,
+		"where do I start?":                       true,
+		"where do we go from here?":               true,
+		"where do we start the server":            false,
 		"where exactly is the vault path set":     false,
 		// Asking about the code, in the words of somebody who works on it.
 		"where exactly do we check the token?": false,
